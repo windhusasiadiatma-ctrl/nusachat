@@ -813,9 +813,17 @@
       <h3 id="call-contact-name" class="text-2xl font-bold">Nama Kontak</h3>
       <p id="call-timer" class="text-sm text-slate-300 font-mono">Menghubungkan...</p>
     </div>
-    <div class="relative flex items-center justify-center">
-      <div class="absolute w-36 h-36 rounded-full bg-emerald-500/20 animate-ping"></div>
-      <div id="call-avatar" class="relative z-10 scale-150"></div>
+    <div class="relative flex flex-col items-center justify-center gap-4 w-full max-w-sm">
+      <video id="call-local-video" autoplay playsinline muted class="hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
+      <div id="call-avatar-wrap" class="relative flex items-center justify-center">
+        <div class="absolute w-36 h-36 rounded-full bg-emerald-500/20 animate-ping"></div>
+        <div id="call-avatar" class="relative z-10 scale-150"></div>
+      </div>
+      <a id="btn-call-cellular" href="#" class="px-4 py-2 rounded-full bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition">
+        <i data-lucide="phone-call" class="w-3.5 h-3.5"></i>
+        <span>Telepon via Seluler</span>
+      </a>
+      <p class="text-[11px] text-slate-400 text-center max-w-xs">Panggilan VoIP langsung antar HP butuh server WebRTC. Gunakan tombol di atas untuk telepon seluler nyata.</p>
     </div>
     <div class="flex items-center gap-5">
       <button id="btn-call-mute" class="w-14 h-14 rounded-full bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center transition">
@@ -849,8 +857,11 @@
           <i data-lucide="external-link" class="w-4 h-4"></i>
           <span>Chat di WhatsApp Asli</span>
         </a>
-        <button id="btn-clear-chat" class="w-full py-2.5 rounded-xl bg-rose-500/10 text-rose-500 text-sm font-semibold hover:bg-rose-500/20 transition">
-          Hapus Riwayat Chat Ini
+        <button id="btn-clear-chat" class="w-full py-2.5 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 text-sm font-semibold hover:bg-amber-500/25 transition">
+          Bersihkan Chat NusaChat
+        </button>
+        <button id="btn-delete-contact" class="w-full py-2.5 rounded-xl bg-rose-500/10 text-rose-500 text-sm font-semibold hover:bg-rose-500/20 transition">
+          Hapus Kontak / No. HP Ini
         </button>
       </div>
     </div>
@@ -876,6 +887,11 @@
     <div class="relative w-full max-w-md flex-1 my-4 rounded-3xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center">
       <video id="camera-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
       <img id="camera-snapshot-preview" alt="Hasil Kamera" class="hidden w-full h-full object-contain bg-black" />
+      <video id="camera-recorded-preview" controls playsinline class="hidden w-full h-full object-contain bg-black"></video>
+      <span id="camera-rec-badge" class="hidden absolute top-3 left-3 px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow">
+        <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span>
+        <span id="camera-rec-timer">00:00</span>
+      </span>
       <canvas id="camera-canvas" class="hidden"></canvas>
       <div id="camera-fallback-msg" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-slate-900/95 gap-3">
         <div class="w-14 h-14 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center">
@@ -886,7 +902,7 @@
         <label for="camera-file-fallback" class="mt-1 px-4 py-2.5 rounded-xl bg-accent text-white text-xs font-semibold cursor-pointer hover:opacity-90 transition">
           Buka Kamera HP / Pilih Foto
         </label>
-        <input id="camera-file-fallback" type="file" accept="image/*" capture="environment" class="hidden" />
+        <input id="camera-file-fallback" type="file" accept="image/*,video/*" capture="environment" class="hidden" />
       </div>
     </div>
 
@@ -895,12 +911,16 @@
         <input id="camera-caption-input" type="text" placeholder="Tambah keterangan (opsional)..."
           class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500" />
       </div>
+      <div id="camera-mode-tabs" class="flex justify-center gap-2 mb-1">
+        <button id="btn-cam-mode-photo" type="button" class="px-4 py-1 rounded-full text-xs font-semibold bg-white text-slate-900 transition">Foto</button>
+        <button id="btn-cam-mode-video" type="button" class="px-4 py-1 rounded-full text-xs font-semibold bg-white/15 text-white hover:bg-white/25 transition">Video</button>
+      </div>
       <div id="camera-live-controls" class="flex items-center justify-center gap-6">
         <label for="camera-file-fallback" class="w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition" title="Pilih dari Galeri/Kamera HP">
           <i data-lucide="folder-up" class="w-5 h-5"></i>
         </label>
-        <button id="btn-camera-capture" type="button" class="w-16 h-16 rounded-full border-4 border-white bg-white/20 hover:bg-white/35 flex items-center justify-center transition active:scale-90" title="Ambil Foto">
-          <span class="w-12 h-12 rounded-full bg-white block"></span>
+        <button id="btn-camera-capture" type="button" class="w-16 h-16 rounded-full border-4 border-white bg-white/20 hover:bg-white/35 flex items-center justify-center transition active:scale-90" title="Ambil Foto / Rekam Video">
+          <span id="camera-shutter-dot" class="w-12 h-12 rounded-full bg-white block transition-all"></span>
         </button>
         <div class="w-12 h-12"></div>
       </div>
@@ -1260,6 +1280,13 @@
     let cameraFacing = 'user';
     let cameraTarget = 'chat'; // 'chat' | 'status'
     let capturedDataUrl = null;
+    let cameraMode = 'photo'; // 'photo' | 'video'
+    let capturedMediaType = 'image'; // 'image' | 'video'
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recTimerInterval = null;
+    let recSeconds = 0;
+    let callLocalStream = null;
     let targetMessageId = null;
 
     function loadState() {
@@ -1585,7 +1612,9 @@
         } else if (m.type === 'image') {
           contentHtml = `<img src="${m.src}" alt="Gambar" class="rounded-xl max-w-[240px] sm:max-w-[280px] max-h-64 object-cover mb-1" />${m.text ? `<p class="text-sm leading-relaxed mt-1">${escapeHtml(m.text)}</p>` : ''}`;
         } else if (m.type === 'video') {
-          contentHtml = `<video src="${m.src}" controls playsinline class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black mb-1"></video>${m.text ? `<p class="text-sm leading-relaxed mt-1">${escapeHtml(m.text)}</p>` : ''}`;
+          contentHtml = m.src
+            ? `<video src="${m.src}" controls playsinline class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black mb-1"></video>${m.text ? `<p class="text-sm leading-relaxed mt-1">${escapeHtml(m.text)}</p>` : ''}`
+            : `<div class="flex items-center gap-2 text-xs py-1 opacity-85"><i data-lucide="video" class="w-4 h-4 shrink-0"></i><span>${escapeHtml(m.fileName || 'Video (terlalu besar untuk sinkron cloud gratis)')}</span></div>`;
         } else if (m.type === 'audio') {
           contentHtml = `
             <div class="min-w-[215px] sm:min-w-[250px] space-y-1.5 py-0.5">
@@ -1593,7 +1622,9 @@
                 <i data-lucide="music" class="w-4 h-4 shrink-0"></i>
                 <span class="truncate">${escapeHtml(m.fileName || 'Audio')}</span>
               </div>
-              <audio src="${m.src}" controls class="w-full h-9 rounded-lg"></audio>
+              ${m.src
+                ? `<audio src="${m.src}" controls class="w-full h-9 rounded-lg"></audio>`
+                : `<p class="text-[11px] opacity-75">File terlalu besar untuk sinkron otomatis di Firestore tanpa Storage.</p>`}
               ${m.text ? `<p class="text-xs leading-relaxed opacity-90">${escapeHtml(m.text)}</p>` : ''}
             </div>`;
         } else if (m.type === 'file') {
@@ -1998,12 +2029,43 @@
       lucide.createIcons();
     }
 
-    function startCallModal(name, initials, grad, type = 'voice') {
-      document.getElementById('call-type-label').textContent = type === 'video' ? 'Panggilan Video (Simulasi)' : 'Panggilan Suara (Simulasi)';
+    function stopCallLocalStream() {
+      if (callLocalStream) {
+        callLocalStream.getTracks().forEach(t => t.stop());
+        callLocalStream = null;
+      }
+      const vid = document.getElementById('call-local-video');
+      if (vid) { vid.srcObject = null; vid.classList.add('hidden'); }
+    }
+
+    function startCallModal(name, initials, grad, type = 'voice', phone = '') {
+      stopCallLocalStream();
+      const targetPhone = phone || (state.chats.find(c => c.name === name)?.phone || '');
+      const digits = canonicalPhoneDigits(targetPhone);
+      const celLink = document.getElementById('btn-call-cellular');
+      if (celLink) {
+        celLink.href = digits ? `tel:+${digits}` : '#';
+        celLink.classList.toggle('hidden', !digits);
+      }
+
+      document.getElementById('call-type-label').textContent = type === 'video' ? 'Panggilan Video' : 'Panggilan Suara';
       document.getElementById('call-contact-name').textContent = name;
       document.getElementById('call-avatar').innerHTML = avatarHtml(initials, grad, 'w-16 h-16 text-lg');
+      document.getElementById('call-avatar-wrap').classList.remove('hidden');
       document.getElementById('call-timer').textContent = 'Menghubungkan...';
       document.getElementById('modal-call').classList.remove('hidden');
+
+      if (type === 'video' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+          .then(stream => {
+            callLocalStream = stream;
+            const vid = document.getElementById('call-local-video');
+            vid.srcObject = stream;
+            vid.classList.remove('hidden');
+            document.getElementById('call-avatar-wrap').classList.add('hidden');
+          })
+          .catch(() => {});
+      }
 
       clearInterval(callTimerInterval);
       callSeconds = 0;
@@ -2014,7 +2076,8 @@
           const s = String(callSeconds % 60).padStart(2, '0');
           document.getElementById('call-timer').textContent = `${m}:${s}`;
         }, 1000);
-      }, 1200);
+      }, 1000);
+      lucide.createIcons();
     }
 
     function renderSettings() {
@@ -2228,21 +2291,35 @@
         e.target.value = '';
       });
 
-      // Chat Video upload
+      // Chat Video upload (<= 700 KB encoded as DataURL for real-time Firestore sync)
       document.getElementById('video-file-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
         document.getElementById('attach-popover').classList.add('hidden');
-        sendMessage({ type: 'video', src: URL.createObjectURL(file), fileName: file.name, text: '' });
+        if (file.size <= 700000) {
+          const reader = new FileReader();
+          reader.onload = ev => sendMessage({ type: 'video', src: ev.target.result, fileName: file.name, text: '' });
+          reader.readAsDataURL(file);
+        } else {
+          showToast('Video >700 KB: hanya diputar lokal (butuh Storage untuk kirim lintas HP).', 'info');
+          sendMessage({ type: 'video', src: URL.createObjectURL(file), fileName: file.name, text: '' });
+        }
         e.target.value = '';
       });
 
-      // Chat Audio upload
+      // Chat Audio upload (<= 700 KB encoded as DataURL for real-time Firestore sync)
       document.getElementById('audio-file-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
         document.getElementById('attach-popover').classList.add('hidden');
-        sendMessage({ type: 'audio', src: URL.createObjectURL(file), fileName: file.name, text: '' });
+        if (file.size <= 700000) {
+          const reader = new FileReader();
+          reader.onload = ev => sendMessage({ type: 'audio', src: ev.target.result, fileName: file.name, text: '' });
+          reader.readAsDataURL(file);
+        } else {
+          showToast('Audio >700 KB: hanya diputar lokal (butuh Storage untuk kirim lintas HP).', 'info');
+          sendMessage({ type: 'audio', src: URL.createObjectURL(file), fileName: file.name, text: '' });
+        }
         e.target.value = '';
       });
 
@@ -2288,14 +2365,35 @@
         showToast('Pesan dihapus untuk semua.', 'success');
       });
 
-      // Camera helpers
+      // Camera helpers (supports Foto & Video recording)
       function stopCamera() {
+        clearInterval(recTimerInterval);
+        recTimerInterval = null;
+        document.getElementById('camera-rec-badge').classList.add('hidden');
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          try { mediaRecorder.stop(); } catch {}
+        }
         if (cameraStream) {
           cameraStream.getTracks().forEach(t => t.stop());
           cameraStream = null;
         }
         const vid = document.getElementById('camera-video');
         vid.srcObject = null;
+      }
+
+      function updateCameraModeUI() {
+        const bp = document.getElementById('btn-cam-mode-photo');
+        const bv = document.getElementById('btn-cam-mode-video');
+        const dot = document.getElementById('camera-shutter-dot');
+        if (cameraMode === 'photo') {
+          bp.className = 'px-4 py-1 rounded-full text-xs font-semibold bg-white text-slate-900 transition';
+          bv.className = 'px-4 py-1 rounded-full text-xs font-semibold bg-white/15 text-white hover:bg-white/25 transition';
+          dot.className = 'w-12 h-12 rounded-full bg-white block transition-all';
+        } else {
+          bv.className = 'px-4 py-1 rounded-full text-xs font-semibold bg-rose-600 text-white transition';
+          bp.className = 'px-4 py-1 rounded-full text-xs font-semibold bg-white/15 text-white hover:bg-white/25 transition';
+          dot.className = 'w-11 h-11 rounded-full bg-rose-500 block transition-all';
+        }
       }
 
       async function startCameraStream() {
@@ -2305,24 +2403,38 @@
         fallback.classList.add('hidden');
         vid.classList.remove('hidden');
         document.getElementById('camera-snapshot-preview').classList.add('hidden');
+        document.getElementById('camera-recorded-preview').classList.add('hidden');
+        document.getElementById('camera-recorded-preview').src = '';
+        document.getElementById('camera-mode-tabs').classList.remove('hidden');
         document.getElementById('camera-live-controls').classList.remove('hidden');
         document.getElementById('camera-preview-controls').classList.add('hidden');
         document.getElementById('camera-caption-row').classList.add('hidden');
         capturedDataUrl = null;
+        capturedMediaType = 'image';
+        updateCameraModeUI();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           fallback.classList.remove('hidden');
           return;
         }
         try {
-          cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: cameraFacing }, audio: false });
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: cameraFacing },
+            audio: cameraMode === 'video'
+          });
           vid.srcObject = cameraStream;
         } catch {
-          fallback.classList.remove('hidden');
+          try {
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: cameraFacing }, audio: false });
+            vid.srcObject = cameraStream;
+          } catch {
+            fallback.classList.remove('hidden');
+          }
         }
       }
 
       function openCamera(target) {
         cameraTarget = target;
+        cameraMode = 'photo';
         document.getElementById('attach-popover').classList.add('hidden');
         document.getElementById('camera-target-label').textContent = target === 'status' ? 'Kirim ke Status' : 'Kirim ke Chat';
         document.getElementById('camera-caption-input').value = '';
@@ -2330,6 +2442,17 @@
         startCameraStream();
         lucide.createIcons();
       }
+
+      document.getElementById('btn-cam-mode-photo').addEventListener('click', () => {
+        if (cameraMode === 'photo') return;
+        cameraMode = 'photo';
+        startCameraStream();
+      });
+      document.getElementById('btn-cam-mode-video').addEventListener('click', () => {
+        if (cameraMode === 'video') return;
+        cameraMode = 'video';
+        startCameraStream();
+      });
 
       document.getElementById('btn-chat-camera').addEventListener('click', () => openCamera('chat'));
       document.getElementById('btn-status-camera').addEventListener('click', () => openCamera('status'));
@@ -2347,22 +2470,79 @@
       document.getElementById('btn-camera-capture').addEventListener('click', () => {
         const vid = document.getElementById('camera-video');
         if (!vid.videoWidth) {
-          showToast('Kamera belum siap. Gunakan tombol pilih foto/kamera HP.', 'error');
+          showToast('Kamera belum siap. Gunakan tombol pilih foto/video HP.', 'error');
           return;
         }
-        const canvas = document.getElementById('camera-canvas');
-        canvas.width = vid.videoWidth;
-        canvas.height = vid.videoHeight;
-        canvas.getContext('2d').drawImage(vid, 0, 0);
-        capturedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        stopCamera();
-        vid.classList.add('hidden');
-        const imgPrev = document.getElementById('camera-snapshot-preview');
-        imgPrev.src = capturedDataUrl;
-        imgPrev.classList.remove('hidden');
-        document.getElementById('camera-live-controls').classList.add('hidden');
-        document.getElementById('camera-preview-controls').classList.remove('hidden');
-        document.getElementById('camera-caption-row').classList.remove('hidden');
+        if (cameraMode === 'photo') {
+          const canvas = document.getElementById('camera-canvas');
+          canvas.width = vid.videoWidth;
+          canvas.height = vid.videoHeight;
+          canvas.getContext('2d').drawImage(vid, 0, 0);
+          capturedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          capturedMediaType = 'image';
+          stopCamera();
+          vid.classList.add('hidden');
+          const imgPrev = document.getElementById('camera-snapshot-preview');
+          imgPrev.src = capturedDataUrl;
+          imgPrev.classList.remove('hidden');
+          document.getElementById('camera-mode-tabs').classList.add('hidden');
+          document.getElementById('camera-live-controls').classList.add('hidden');
+          document.getElementById('camera-preview-controls').classList.remove('hidden');
+          document.getElementById('camera-caption-row').classList.remove('hidden');
+        } else {
+          // Video recording toggle
+          if (mediaRecorder && mediaRecorder.state === 'recording') {
+            mediaRecorder.stop();
+            return;
+          }
+          if (typeof MediaRecorder === 'undefined') {
+            showToast('Perekaman video tidak didukung di browser ini.', 'error');
+            return;
+          }
+          recordedChunks = [];
+          try {
+            mediaRecorder = new MediaRecorder(cameraStream);
+          } catch {
+            showToast('Gagal memulai perekam video.', 'error');
+            return;
+          }
+          mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
+          mediaRecorder.onstop = () => {
+            clearInterval(recTimerInterval);
+            document.getElementById('camera-rec-badge').classList.add('hidden');
+            document.getElementById('camera-shutter-dot').className = 'w-11 h-11 rounded-full bg-rose-500 block transition-all';
+            const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'video/webm' });
+            capturedMediaType = 'video';
+            if (blob.size <= 700000) {
+              const reader = new FileReader();
+              reader.onload = ev => { capturedDataUrl = ev.target.result; };
+              reader.readAsDataURL(blob);
+            } else {
+              capturedDataUrl = URL.createObjectURL(blob);
+            }
+            const url = URL.createObjectURL(blob);
+            stopCamera();
+            vid.classList.add('hidden');
+            const vPrev = document.getElementById('camera-recorded-preview');
+            vPrev.src = url;
+            vPrev.classList.remove('hidden');
+            document.getElementById('camera-mode-tabs').classList.add('hidden');
+            document.getElementById('camera-live-controls').classList.add('hidden');
+            document.getElementById('camera-preview-controls').classList.remove('hidden');
+            document.getElementById('camera-caption-row').classList.remove('hidden');
+          };
+          mediaRecorder.start();
+          recSeconds = 0;
+          document.getElementById('camera-rec-timer').textContent = '00:00';
+          document.getElementById('camera-rec-badge').classList.remove('hidden');
+          document.getElementById('camera-shutter-dot').className = 'w-7 h-7 rounded-md bg-rose-500 block transition-all';
+          recTimerInterval = setInterval(() => {
+            recSeconds++;
+            const m = String(Math.floor(recSeconds / 60)).padStart(2, '0');
+            const sc = String(recSeconds % 60).padStart(2, '0');
+            document.getElementById('camera-rec-timer').textContent = `${m}:${sc}`;
+          }, 1000);
+        }
       });
 
       document.getElementById('btn-camera-retake').addEventListener('click', () => {
@@ -2372,15 +2552,24 @@
       document.getElementById('camera-file-fallback').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const isVid = file.type.startsWith('video/');
+        capturedMediaType = isVid ? 'video' : 'image';
         const reader = new FileReader();
         reader.onload = ev => {
           capturedDataUrl = ev.target.result;
           stopCamera();
           document.getElementById('camera-video').classList.add('hidden');
           document.getElementById('camera-fallback-msg').classList.add('hidden');
-          const imgPrev = document.getElementById('camera-snapshot-preview');
-          imgPrev.src = capturedDataUrl;
-          imgPrev.classList.remove('hidden');
+          document.getElementById('camera-mode-tabs').classList.add('hidden');
+          if (isVid) {
+            const vPrev = document.getElementById('camera-recorded-preview');
+            vPrev.src = URL.createObjectURL(file);
+            vPrev.classList.remove('hidden');
+          } else {
+            const imgPrev = document.getElementById('camera-snapshot-preview');
+            imgPrev.src = capturedDataUrl;
+            imgPrev.classList.remove('hidden');
+          }
           document.getElementById('camera-live-controls').classList.add('hidden');
           document.getElementById('camera-preview-controls').classList.remove('hidden');
           document.getElementById('camera-caption-row').classList.remove('hidden');
@@ -2392,12 +2581,13 @@
       document.getElementById('btn-camera-send').addEventListener('click', () => {
         if (!capturedDataUrl) return;
         const caption = document.getElementById('camera-caption-input').value.trim();
+        const type = capturedMediaType === 'video' ? 'video' : 'image';
         stopCamera();
         document.getElementById('modal-camera').classList.add('hidden');
         if (cameraTarget === 'chat') {
-          sendMessage({ type: 'image', src: capturedDataUrl, text: caption });
+          sendMessage({ type, src: capturedDataUrl, fileName: type === 'video' ? 'kamera_video.webm' : 'kamera.jpg', text: caption });
         } else {
-          setStatusMediaPreview('image', capturedDataUrl, 'kamera.jpg');
+          setStatusMediaPreview(type, capturedDataUrl, type === 'video' ? 'kamera_video.webm' : 'kamera.jpg');
           if (caption) document.getElementById('new-status-text').value = caption;
         }
         capturedDataUrl = null;
@@ -2449,6 +2639,7 @@
       });
       document.getElementById('btn-call-end').addEventListener('click', () => {
         clearInterval(callTimerInterval);
+        stopCallLocalStream();
         document.getElementById('modal-call').classList.add('hidden');
         showToast('Panggilan berakhir', 'info');
       });
@@ -2470,15 +2661,44 @@
         document.getElementById('info-wa-link').href = `https://wa.me/${sanitizePhoneForWa(chat.phone)}`;
         document.getElementById('modal-contact-info').classList.remove('hidden');
       });
-      document.getElementById('btn-clear-chat').addEventListener('click', () => {
+      document.getElementById('btn-clear-chat').addEventListener('click', async () => {
         const chat = state.chats.find(c => c.id === state.activeChatId);
         if (!chat) return;
+        if (cloudReady && state.user) {
+          const roomId = chat.isGroup
+            ? 'group_' + chat.id
+            : normalizeRoomId(state.user.phone, chat.phone);
+          try {
+            const snap = await fbDb.collection('rooms').doc(roomId).collection('messages').get();
+            const batch = fbDb.batch();
+            snap.forEach(doc => batch.delete(doc.ref));
+            await batch.commit();
+          } catch {}
+        }
         chat.messages = [];
         document.getElementById('modal-contact-info').classList.add('hidden');
         renderMessages();
         renderChatList();
         saveState();
-        showToast('Riwayat chat berhasil dikosongkan', 'success');
+        showToast('Chat NusaChat berhasil dibersihkan (WhatsApp asli tidak terpengaruh).', 'success');
+      });
+
+      document.getElementById('btn-delete-contact').addEventListener('click', () => {
+        const chat = state.chats.find(c => c.id === state.activeChatId);
+        if (!chat) return;
+        if (unsubCloudMsgs) { unsubCloudMsgs(); unsubCloudMsgs = null; }
+        state.chats = state.chats.filter(c => c.id !== chat.id);
+        state.activeChatId = null;
+        document.getElementById('modal-contact-info').classList.add('hidden');
+        document.getElementById('active-chat-container').classList.add('hidden');
+        document.getElementById('empty-chat-state').classList.remove('hidden');
+        if (window.innerWidth < 768) {
+          document.getElementById('sidebar-panel').classList.remove('hidden');
+          document.getElementById('chat-area').classList.add('hidden');
+        }
+        renderChatList();
+        saveState();
+        showToast(`Kontak "${chat.name}" telah dihapus.`, 'info');
       });
 
       // New chat modal
@@ -2742,11 +2962,21 @@
       });
 
       document.getElementById('btn-send-location').addEventListener('click', () => {
-        const lat = document.getElementById('loc-lat').value.trim() || '-7.257472';
-        const lng = document.getElementById('loc-lng').value.trim() || '112.752090';
+        const lat = document.getElementById('loc-lat').value.trim();
+        const lng = document.getElementById('loc-lng').value.trim();
+        if (!lat || !lng) {
+          showToast('Tekan "Deteksi Lokasi GPS" atau isi Latitude & Longitude dulu.', 'error');
+          return;
+        }
         const label = document.getElementById('loc-label').value.trim() || 'Lokasi Google Maps';
         document.getElementById('modal-location').classList.add('hidden');
-        sendMessage({ type: 'location', lat, lng, label, text: '' });
+        sendMessage({
+          type: 'location',
+          lat,
+          lng,
+          label,
+          text: `https://www.google.com/maps?q=${encodeURIComponent(lat + ',' + lng)}`
+        });
       });
 
       // Quick Video Call button in Calls tab
