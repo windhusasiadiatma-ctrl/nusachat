@@ -1018,13 +1018,17 @@
       try {
         if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
         fbDb = firebase.firestore();
-        fbStorage = firebase.storage();
+        try {
+          fbStorage = typeof firebase.storage === 'function' ? firebase.storage() : null;
+        } catch (storageErr) {
+          fbStorage = null;
+        }
         cloudReady = true;
         updateCloudStatusUI(true);
         return true;
       } catch (err) {
         cloudReady = false;
-        updateCloudStatusUI(false, err?.message);
+        updateCloudStatusUI(false, err?.message || 'Cek koneksi internet & script Firebase.');
         return false;
       }
     }
@@ -1046,15 +1050,23 @@
       }
     }
 
+    function canonicalPhoneDigits(phone) {
+      let d = String(phone || '').replace(/[^0-9]/g, '');
+      if (d.startsWith('620')) d = '62' + d.slice(3);
+      else if (d.startsWith('0')) d = '62' + d.slice(1);
+      else if (d.startsWith('8') && d.length >= 8) d = '62' + d;
+      return d;
+    }
+
     function normalizeRoomId(phoneA, phoneB) {
-      const a = String(phoneA || '').replace(/[^0-9]/g, '');
-      const b = String(phoneB || '').replace(/[^0-9]/g, '');
+      const a = canonicalPhoneDigits(phoneA);
+      const b = canonicalPhoneDigits(phoneB);
       return [a, b].sort().join('__');
     }
 
     function syncUserToCloud() {
       if (!cloudReady || !state.user) return;
-      const uid = String(state.user.phone || '').replace(/[^0-9]/g, '');
+      const uid = canonicalPhoneDigits(state.user.phone);
       if (!uid) return;
       fbDb.collection('users').doc(uid).set({
         name: state.user.name,
@@ -1071,7 +1083,7 @@
       const roomId = chat.isGroup
         ? 'group_' + chat.id
         : normalizeRoomId(state.user.phone, chat.phone);
-      const myPhoneDigits = String(state.user.phone || '').replace(/[^0-9]/g, '');
+      const myPhoneDigits = canonicalPhoneDigits(state.user.phone);
 
       unsubCloudMsgs = fbDb.collection('rooms').doc(roomId).collection('messages')
         .orderBy('ts', 'asc')
@@ -1342,7 +1354,7 @@
     }
 
     function sanitizePhoneForWa(phone) {
-      return (phone || '').replace(/[^0-9]/g, '');
+      return canonicalPhoneDigits(phone);
     }
 
     function getInitials(name) {
@@ -1817,7 +1829,7 @@
         const roomId = chat.isGroup
           ? 'group_' + chat.id
           : normalizeRoomId(state.user.phone, chat.phone);
-        const myPhoneDigits = String(state.user.phone || '').replace(/[^0-9]/g, '');
+        const myPhoneDigits = canonicalPhoneDigits(state.user.phone);
         fbDb.collection('rooms').doc(roomId).collection('messages').doc(msg.id).set({
           senderPhone: myPhoneDigits,
           senderName: state.user.name,
@@ -2042,7 +2054,8 @@
           showToast('Masukkan nomor HP yang valid (minimal 8 digit).', 'error');
           return;
         }
-        pendingPhone = `${cc} ${phoneRaw}`;
+        const cleanRaw = phoneRaw.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        pendingPhone = `${cc} ${cleanRaw}`;
         pendingName = nameRaw || 'Pengguna NusaChat';
         generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
         document.getElementById('otp-phone-display').textContent = pendingPhone;
@@ -2480,7 +2493,8 @@
           showToast('Masukkan nomor HP tujuan dengan benar.', 'error');
           return;
         }
-        const fullPhone = `${cc} ${phone}`;
+        const cleanPhone = phone.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        const fullPhone = `${cc} ${cleanPhone}`;
         const grads = ['from-cyan-500 to-blue-600', 'from-violet-500 to-purple-600', 'from-emerald-500 to-teal-600', 'from-rose-500 to-pink-600'];
         const newChat = {
           id: 'c_' + Date.now(),
