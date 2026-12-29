@@ -814,7 +814,11 @@
       <p id="call-timer" class="text-sm text-slate-300 font-mono">Menghubungkan...</p>
     </div>
     <div class="relative flex flex-col items-center justify-center gap-4 w-full max-w-sm">
-      <video id="call-local-video" autoplay playsinline muted class="hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
+      <div class="relative flex items-center justify-center">
+        <video id="call-remote-video" autoplay playsinline class="hidden w-64 h-80 sm:w-72 sm:h-96 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
+        <video id="call-local-video" autoplay playsinline muted class="hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
+      </div>
+      <audio id="call-remote-audio" autoplay playsinline class="hidden"></audio>
       <div id="call-avatar-wrap" class="relative flex items-center justify-center">
         <div class="absolute w-36 h-36 rounded-full bg-emerald-500/20 animate-ping"></div>
         <div id="call-avatar" class="relative z-10 scale-150"></div>
@@ -823,7 +827,7 @@
         <i data-lucide="phone-call" class="w-3.5 h-3.5"></i>
         <span>Telepon via Seluler</span>
       </a>
-      <p class="text-[11px] text-slate-400 text-center max-w-xs">Panggilan VoIP langsung antar HP butuh server WebRTC. Gunakan tombol di atas untuk telepon seluler nyata.</p>
+      <p id="call-mode-hint" class="text-[11px] text-emerald-300/80 text-center max-w-xs">Terhubung via data internet / Wi-Fi (WebRTC).</p>
     </div>
     <div class="flex items-center gap-5">
       <button id="btn-call-mute" class="w-14 h-14 rounded-full bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center transition">
@@ -1060,8 +1064,18 @@
     let unsubCloudUsers = null;
     let unsubIncomingCall = null;
     let unsubActiveCall = null;
+    let unsubCallerIce = null;
+    let unsubCalleeIce = null;
     let activeCallDocId = null;
     let incomingCallData = null;
+    let rtcPeer = null;
+    let rtcMuted = false;
+    const RTC_CONFIG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
     let cloudUsersCache = {}; // { canonicalDigits: { name, phone, bio, avatarSrc, avatarAnim } }
 
     function compressImageToDataUrl(fileOrDataUrl, maxSide = 880, quality = 0.72) {
@@ -2184,82 +2198,237 @@
     }
 
     function stopCallLocalStream() {
+      if (unsubCallerIce) { unsubCallerIce(); unsubCallerIce = null; }
+      if (unsubCalleeIce) { unsubCalleeIce(); unsubCalleeIce = null; }
+      if (rtcPeer) {
+        try { rtcPeer.close(); } catch {}
+        rtcPeer = null;
+      }
       if (callLocalStream) {
         callLocalStream.getTracks().forEach(t => t.stop());
         callLocalStream = null;
       }
-      const vid = document.getElementById('call-local-video');
-      if (vid) { vid.srcObject = null; vid.classList.add('hidden'); }
+      const lVid = document.getElementById('call-local-video');
+      if (lVid) {
+        lVid.srcObject = null;
+        lVid.className = 'hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black';
+      }
+      const rVid = document.getElementById('call-remote-video');
+      if (rVid) { rVid.srcObject = null; rVid.classList.add('hidden'); }
+      const rAud = document.getElementById('call-remote-audio');
+      if (rAud) { rAud.srcObject = null; }
+      rtcMuted = false;
+      const muteBtn = document.getElementById('btn-call-mute');
+      if (muteBtn) muteBtn.classList.remove('bg-rose-600');
     }
 
-    function startCallModal(name, initials, grad, type = 'voice', phone = '') {
+    function beginCallTimer() {
+      clearInterval(callTimerInterval);
+      callSeconds = 0;
+      callTimerInterval = setInterval(() => {
+        callSeconds++;
+        const m = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+        const s = String(callSeconds % 60).padStart(2, '0');
+        document.getElementById('call-timer').textContent = `${m}:${s}`;
+      }, 1000);
+    }
+
+    async function clearIceSubcollection(docRef, name) {
+      try {
+        const snap = await docRef.collection(name).get();
+        const batch = fbDb.batch();
+        snap.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      } catch {}
+    }
+
+    function setupRemoteTrackHandler(pc, isVideo) {
+      pc.ontrack = ev => {
+        const stream = ev.streams && ev.streams[0];
+        if (!stream) return;
+        const rAud = document.getElementById('call-remote-audio');
+        if (rAud) { rAud.srcObject = stream; rAud.play().catch(() => {}); }
+        if (isVideo) {
+          const rVid = document.getElementById('call-remote-video');
+          const lVid = document.getElementById('call-local-video');
+          rVid.srcObject = stream;
+          rVid.classList.remove('hidden');
+          document.getElementById('call-avatar-wrap').classList.add('hidden');
+          if (lVid && !lVid.classList.contains('hidden')) {
+            lVid.className = 'w-20 h-28 object-cover rounded-2xl border-2 border-white/80 shadow-xl bg-black absolute bottom-2 right-2 z-20';
+          }
+        }
+      };
+    }
+
+    async function startCallModal(name, initials, grad, type = 'voice', phone = '', isIncomingAnswer = false, incomingData = null) {
       stopCallLocalStream();
       const targetPhone = phone || (state.chats.find(c => c.name === name)?.phone || '');
       const digits = canonicalPhoneDigits(targetPhone);
+      const isVideo = type === 'video';
       const celLink = document.getElementById('btn-call-cellular');
       if (celLink) {
         celLink.href = digits ? `tel:+${digits}` : '#';
         celLink.classList.toggle('hidden', !digits);
       }
 
-      document.getElementById('call-type-label').textContent = type === 'video' ? 'Panggilan Video' : 'Panggilan Suara';
+      document.getElementById('call-type-label').textContent = isVideo ? 'Panggilan Video (Internet / Wi-Fi)' : 'Panggilan Suara (Internet / Wi-Fi)';
       document.getElementById('call-contact-name').textContent = name;
-      document.getElementById('call-avatar').innerHTML = avatarHtml(initials, grad, 'w-16 h-16 text-lg');
+      const peerProf = cloudUsersCache[digits] || {};
+      document.getElementById('call-avatar').innerHTML = avatarHtml(initials, grad, 'w-16 h-16 text-lg', false, peerProf.avatarSrc || null, peerProf.avatarAnim || 'none');
       document.getElementById('call-avatar-wrap').classList.remove('hidden');
-      document.getElementById('call-timer').textContent = 'Memanggil...';
+      document.getElementById('call-timer').textContent = isIncomingAnswer ? 'Menyambungkan WebRTC...' : 'Memanggil via internet...';
       document.getElementById('modal-call').classList.remove('hidden');
+      lucide.createIcons();
 
-      if (cloudReady && state.user && digits && !arguments[5]) {
+      // Acquire local mic (+ camera if video)
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          callLocalStream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: isVideo ? { facingMode: 'user' } : false
+          });
+          if (isVideo) {
+            const lVid = document.getElementById('call-local-video');
+            lVid.srcObject = callLocalStream;
+            lVid.classList.remove('hidden');
+            document.getElementById('call-avatar-wrap').classList.add('hidden');
+          }
+        } catch {
+          showToast('Izin mikrofon/kamera ditolak browser.', 'error');
+        }
+      }
+
+      if (!cloudReady || !state.user || typeof RTCPeerConnection === 'undefined') {
+        beginCallTimer();
+        return;
+      }
+
+      if (!isIncomingAnswer && digits) {
+        // ===== CALLER SIDE =====
         activeCallDocId = digits;
-        fbDb.collection('calls').doc(digits).set({
-          fromPhone: state.user.phone,
-          fromName: state.user.name,
-          fromAvatar: state.user.avatarSrc || null,
-          fromAnim: state.user.avatarAnim || 'none',
-          type,
-          status: 'ringing',
-          ts: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
+        const callRef = fbDb.collection('calls').doc(digits);
+        await clearIceSubcollection(callRef, 'callerCandidates');
+        await clearIceSubcollection(callRef, 'calleeCandidates');
+
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        rtcPeer = pc;
+        if (callLocalStream) callLocalStream.getTracks().forEach(t => pc.addTrack(t, callLocalStream));
+        setupRemoteTrackHandler(pc, isVideo);
+
+        pc.onicecandidate = ev => {
+          if (ev.candidate) callRef.collection('callerCandidates').add(ev.candidate.toJSON()).catch(() => {});
+        };
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            beginCallTimer();
+            showToast('Panggilan internet terhubung!', 'success');
+          }
+        };
+
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await callRef.set({
+            fromPhone: state.user.phone,
+            fromName: state.user.name,
+            fromAvatar: state.user.avatarSrc || null,
+            fromAnim: state.user.avatarAnim || 'none',
+            type,
+            status: 'ringing',
+            offer: { type: offer.type, sdp: offer.sdp },
+            ts: firebase.firestore.FieldValue.serverTimestamp()
+          });
+        } catch {
+          showToast('Gagal membuat koneksi panggilan WebRTC.', 'error');
+          return;
+        }
+
         if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
-        unsubActiveCall = fbDb.collection('calls').doc(digits).onSnapshot(doc => {
+        unsubActiveCall = callRef.onSnapshot(async doc => {
           if (!doc.exists) return;
           const d = doc.data();
-          if (d.status === 'accepted') {
-            document.getElementById('call-timer').textContent = 'Terhubung • 00:00';
-            showToast('Panggilan diterima!', 'success');
-          } else if (d.status === 'declined') {
+          if (d.status === 'accepted' && d.answer && !pc.currentRemoteDescription) {
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(d.answer));
+              beginCallTimer();
+            } catch {}
+          } else if (d.status === 'declined' || d.status === 'ended') {
             clearInterval(callTimerInterval);
             stopCallLocalStream();
             document.getElementById('modal-call').classList.add('hidden');
-            showToast('Panggilan ditolak.', 'info');
+            showToast(d.status === 'declined' ? 'Panggilan ditolak.' : 'Panggilan berakhir.', 'info');
+            if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
+          }
+        }, () => {});
+
+        unsubCalleeIce = callRef.collection('calleeCandidates').onSnapshot(snap => {
+          snap.docChanges().forEach(change => {
+            if (change.type === 'added') {
+              pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+            }
+          });
+        }, () => {});
+      } else if (isIncomingAnswer && incomingData) {
+        // ===== CALLEE SIDE =====
+        const myDigits = canonicalPhoneDigits(state.user.phone);
+        activeCallDocId = myDigits;
+        const callRef = fbDb.collection('calls').doc(myDigits);
+
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        rtcPeer = pc;
+        if (callLocalStream) callLocalStream.getTracks().forEach(t => pc.addTrack(t, callLocalStream));
+        setupRemoteTrackHandler(pc, isVideo);
+
+        pc.onicecandidate = ev => {
+          if (ev.candidate) callRef.collection('calleeCandidates').add(ev.candidate.toJSON()).catch(() => {});
+        };
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            beginCallTimer();
+            showToast('Panggilan internet terhubung!', 'success');
+          }
+        };
+
+        try {
+          if (incomingData.offer) {
+            await pc.setRemoteDescription(new RTCSessionDescription(incomingData.offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await callRef.set({
+              status: 'accepted',
+              answer: { type: answer.type, sdp: answer.sdp }
+            }, { merge: true });
+            beginCallTimer();
+          } else {
+            await callRef.set({ status: 'accepted' }, { merge: true });
+            beginCallTimer();
+          }
+        } catch {
+          showToast('Gagal menerima koneksi panggilan WebRTC.', 'error');
+        }
+
+        unsubCallerIce = callRef.collection('callerCandidates').onSnapshot(snap => {
+          snap.docChanges().forEach(change => {
+            if (change.type === 'added') {
+              pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+            }
+          });
+        }, () => {});
+
+        if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
+        unsubActiveCall = callRef.onSnapshot(doc => {
+          if (!doc.exists) return;
+          const d = doc.data();
+          if (d.status === 'ended') {
+            clearInterval(callTimerInterval);
+            stopCallLocalStream();
+            document.getElementById('modal-call').classList.add('hidden');
+            showToast('Panggilan berakhir.', 'info');
             if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
           }
         }, () => {});
       }
-
-      if (type === 'video' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
-          .then(stream => {
-            callLocalStream = stream;
-            const vid = document.getElementById('call-local-video');
-            vid.srcObject = stream;
-            vid.classList.remove('hidden');
-            document.getElementById('call-avatar-wrap').classList.add('hidden');
-          })
-          .catch(() => {});
-      }
-
-      clearInterval(callTimerInterval);
-      callSeconds = 0;
-      setTimeout(() => {
-        callTimerInterval = setInterval(() => {
-          callSeconds++;
-          const m = String(Math.floor(callSeconds / 60)).padStart(2, '0');
-          const s = String(callSeconds % 60).padStart(2, '0');
-          document.getElementById('call-timer').textContent = `${m}:${s}`;
-        }, 1000);
-      }, 1000);
-      lucide.createIcons();
     }
 
     function renderSettings() {
@@ -2841,11 +3010,6 @@
 
       document.getElementById('btn-incoming-accept').addEventListener('click', () => {
         document.getElementById('modal-incoming-call').classList.add('hidden');
-        if (cloudReady && state.user) {
-          const myDigits = canonicalPhoneDigits(state.user.phone);
-          activeCallDocId = myDigits;
-          fbDb.collection('calls').doc(myDigits).set({ status: 'accepted' }, { merge: true }).catch(() => {});
-        }
         if (incomingCallData) {
           startCallModal(
             incomingCallData.fromName || incomingCallData.fromPhone,
@@ -2853,15 +3017,27 @@
             'from-emerald-500 to-teal-600',
             incomingCallData.type || 'voice',
             incomingCallData.fromPhone || '',
-            true
+            true,
+            incomingCallData
           );
         }
       });
       document.getElementById('btn-call-mute').addEventListener('click', e => {
-        e.currentTarget.classList.toggle('bg-rose-600');
+        rtcMuted = !rtcMuted;
+        e.currentTarget.classList.toggle('bg-rose-600', rtcMuted);
+        if (callLocalStream) {
+          callLocalStream.getAudioTracks().forEach(t => { t.enabled = !rtcMuted; });
+        }
+        showToast(rtcMuted ? 'Mikrofon dimatikan' : 'Mikrofon aktif', 'info');
       });
       document.getElementById('btn-call-speaker').addEventListener('click', e => {
-        e.currentTarget.classList.toggle('bg-emerald-600');
+        const rAud = document.getElementById('call-remote-audio');
+        const rVid = document.getElementById('call-remote-video');
+        const nextMuted = !(rAud && rAud.muted);
+        if (rAud) rAud.muted = nextMuted;
+        if (rVid) rVid.muted = nextMuted;
+        e.currentTarget.classList.toggle('bg-emerald-600', !nextMuted);
+        showToast(nextMuted ? 'Speaker dibisukan' : 'Speaker aktif', 'info');
       });
 
       // Contact info modal
