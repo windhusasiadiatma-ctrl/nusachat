@@ -489,7 +489,7 @@
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold flex items-center gap-1.5">
               <i data-lucide="cloud" class="w-4 h-4 text-accent"></i>
-              <span>Sinkronisasi Cloud (Firebase) • v2.5-CLD</span>
+              <span>Sinkronisasi Cloud (Firebase) • v2.6-CLD</span>
             </span>
             <span id="cloud-status-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">Lokal</span>
           </div>
@@ -1097,13 +1097,21 @@
       folder: "nusachat"
     };
 
+    function setCloudDiag(text) {
+      const desc = document.getElementById('cloud-status-desc');
+      if (desc) desc.textContent = text;
+    }
+
     async function uploadToCloudinary(file, resourceType = 'video') {
       if (!file || !CLOUDINARY_CONFIG.cloudName) return null;
+      const mime = (file.type || '').toLowerCase();
+      const ext = mime.includes('mp4') ? 'mp4' : (mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : (mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : 'webm')));
+      const fname = file.name || `nusachat_${Date.now()}.${ext}`;
       let lastErr = null;
       for (const preset of CLOUDINARY_CONFIG.uploadPresets) {
         try {
           const fd = new FormData();
-          fd.append('file', file);
+          fd.append('file', file, fname);
           fd.append('upload_preset', preset);
           if (CLOUDINARY_CONFIG.folder) fd.append('folder', CLOUDINARY_CONFIG.folder);
           const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/${resourceType}/upload`, {
@@ -1116,9 +1124,10 @@
             if (resourceType === 'video' && /\.(mov|3gp|mkv|avi)$/i.test(finalUrl) && finalUrl.includes('/video/upload/')) {
               finalUrl = finalUrl.replace('/video/upload/', '/video/upload/f_mp4/').replace(/\.(mov|3gp|mkv|avi)$/i, '.mp4');
             }
+            setCloudDiag(`Terhubung ke Firestore. Upload Cloudinary terakhir berhasil (${preset}).`);
             return finalUrl;
           }
-          lastErr = new Error((data && data.error && data.error.message) || 'Upload Cloudinary gagal');
+          lastErr = new Error((data && data.error && data.error.message) || `HTTP ${resp.status} Upload Cloudinary gagal`);
           const msg = String(lastErr.message).toLowerCase();
           if (msg.includes('preset') || msg.includes('unsigned') || msg.includes('not found')) {
             continue;
@@ -1128,7 +1137,9 @@
           lastErr = err;
         }
       }
-      throw lastErr || new Error('Upload Cloudinary gagal');
+      const errMsg = lastErr ? lastErr.message : 'Upload Cloudinary gagal';
+      setCloudDiag(`Error Cloudinary: ${errMsg}`);
+      throw lastErr || new Error(errMsg);
     }
 
     let fbDb = null;
