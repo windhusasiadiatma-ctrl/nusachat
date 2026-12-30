@@ -406,6 +406,7 @@
           </div>
           <div class="grid grid-cols-1 gap-2 pt-1">
             <input id="edit-profile-name" type="text" placeholder="Nama Tampilan" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-accent" />
+            <input id="edit-profile-phone" type="tel" placeholder="Nomor HP (contoh: +62 81234567890)" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-accent" />
             <input id="edit-profile-bio" type="text" placeholder="Bio / Info singkat" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-accent" />
             <button id="btn-save-profile" class="w-full py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:opacity-90 transition">Simpan Profil</button>
           </div>
@@ -462,6 +463,24 @@
             <button id="settings-vibrate-toggle" class="w-11 h-6 rounded-full bg-accent relative transition-colors">
               <span class="absolute top-0.5 left-5 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
             </button>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-medium flex items-center gap-2.5">
+                <i data-lucide="bell-ring" class="w-4 h-4 text-accent"></i>
+                <span>Nada Dering Panggilan</span>
+              </span>
+              <span id="ringtone-name-label" class="text-[11px] text-slate-400 truncate max-w-[110px]">Bawaan</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label for="ringtone-file-input" class="flex-1 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-accent text-[11px] font-semibold cursor-pointer text-center transition">
+                Pilih MP3 / Audio HP
+              </label>
+              <input id="ringtone-file-input" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" class="hidden" />
+              <button id="btn-test-ringtone" type="button" class="py-1.5 px-2.5 rounded-xl bg-accent-soft text-accent text-[11px] font-semibold hover:opacity-85 transition">Tes</button>
+              <button id="btn-reset-ringtone" type="button" class="py-1.5 px-2.5 rounded-xl bg-slate-200/70 dark:bg-slate-700/70 text-[11px] font-medium hover:opacity-85 transition">Reset</button>
+            </div>
           </div>
         </div>
 
@@ -844,6 +863,9 @@
       <button id="btn-call-speaker" class="w-14 h-14 rounded-full bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center transition">
         <i data-lucide="volume-2" class="w-6 h-6"></i>
       </button>
+      <button id="btn-call-flip-cam" type="button" class="hidden w-14 h-14 rounded-full bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center transition" title="Putar Kamera Depan / Belakang">
+        <i data-lucide="refresh-cw" class="w-6 h-6"></i>
+      </button>
     </div>
   </div>
 
@@ -860,6 +882,11 @@
         <h3 id="info-name" class="text-xl font-bold"></h3>
         <p id="info-phone" class="text-sm text-accent font-medium mt-0.5"></p>
         <p id="info-bio" class="text-xs text-slate-500 dark:text-slate-400 mt-2"></p>
+      </div>
+      <div id="info-edit-box" class="space-y-2 pt-1 text-left">
+        <input id="info-edit-name" type="text" placeholder="Edit nama kontak" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+        <input id="info-edit-phone" type="tel" placeholder="Edit nomor HP (+62 8...)" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+        <button id="btn-save-contact-edit" type="button" class="w-full py-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-semibold transition">Simpan Perubahan Kontak</button>
       </div>
       <div class="pt-2 space-y-2">
         <a id="info-wa-link" href="#" target="_blank" rel="noopener noreferrer" class="w-full py-2.5 rounded-xl bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-emerald-400 transition">
@@ -1047,6 +1074,7 @@
     <video id="lightbox-video" src="" controls playsinline class="hidden max-w-full max-h-[80vh] rounded-2xl bg-black shadow-2xl"></video>
   </div>
 
+  <audio id="ringtone-player" loop class="hidden"></audio>
   <!-- ==================== SCRIPT ==================== -->
   <script>
     // =========================================================================
@@ -1076,6 +1104,34 @@
     let incomingCallData = null;
     let rtcPeer = null;
     let rtcMuted = false;
+    let callFacing = 'user'; // 'user' | 'environment'
+    let currentCallIsVideo = false;
+    let ringInterval = null;
+    let activeRingtoneBlobUrl = null;
+
+    function startRinging() {
+      stopRinging();
+      const player = document.getElementById('ringtone-player');
+      const customSrc = activeRingtoneBlobUrl || state.ringtoneSrc || null;
+      if (customSrc && player) {
+        player.src = customSrc;
+        player.currentTime = 0;
+        player.play().catch(() => {
+          playChime('recv');
+          ringInterval = setInterval(() => playChime('recv'), 1800);
+        });
+      } else {
+        playChime('recv');
+        ringInterval = setInterval(() => playChime('recv'), 1800);
+      }
+      triggerVibrate([350, 180, 350]);
+    }
+
+    function stopRinging() {
+      if (ringInterval) { clearInterval(ringInterval); ringInterval = null; }
+      const player = document.getElementById('ringtone-player');
+      if (player) { player.pause(); player.currentTime = 0; }
+    }
     const RTC_CONFIG = {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -1234,10 +1290,10 @@
           document.getElementById('incoming-call-phone').textContent = data.fromPhone || '';
           document.getElementById('incoming-call-avatar').innerHTML = avatarHtml(getInitials(data.fromName || 'K'), 'from-emerald-500 to-teal-600', 'w-20 h-20 text-xl', true, data.fromAvatar || null, data.fromAnim || 'none');
           document.getElementById('modal-incoming-call').classList.remove('hidden');
-          playChime('recv');
-          triggerVibrate([300, 150, 300, 150, 300]);
+          startRinging();
           lucide.createIcons();
         } else if (data && (data.status === 'ended' || data.status === 'declined')) {
+          stopRinging();
           document.getElementById('modal-incoming-call').classList.add('hidden');
         }
       }, () => {});
@@ -1870,7 +1926,7 @@
         } else if (m.type === 'video') {
           contentHtml = m.src
             ? `<div class="space-y-1.5">
-                 <video src="${m.src}" controls playsinline preload="metadata" class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black w-full"></video>
+                 <video controls playsinline preload="auto" class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black w-full"><source src="${m.localSrc || m.src}" type="${m.mimeType || 'video/mp4'}" /></video>
                  <div class="flex items-center gap-2">
                    <button type="button" data-open-video="${m.src}" data-open-name="${escapeHtml(m.fileName || 'video.mp4')}" class="px-2.5 py-1 rounded-lg ${isMe ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-slate-200 dark:bg-slate-700'} text-[10px] font-semibold flex items-center gap-1 transition">
                      <i data-lucide="maximize-2" class="w-3 h-3"></i> Buka Penuh
@@ -2406,6 +2462,10 @@
       const targetPhone = phone || (state.chats.find(c => c.name === name)?.phone || '');
       const digits = canonicalPhoneDigits(targetPhone);
       const isVideo = type === 'video';
+      currentCallIsVideo = isVideo;
+      callFacing = 'user';
+      const flipBtn = document.getElementById('btn-call-flip-cam');
+      if (flipBtn) flipBtn.classList.toggle('hidden', !isVideo);
       const celLink = document.getElementById('btn-call-cellular');
       if (celLink) {
         celLink.href = digits ? `tel:+${digits}` : '#';
@@ -2578,7 +2638,9 @@
       document.getElementById('settings-phone').textContent = state.user.phone;
       document.getElementById('settings-bio-preview').textContent = state.user.bio || 'Online di NusaChat';
       document.getElementById('edit-profile-name').value = state.user.name;
+      document.getElementById('edit-profile-phone').value = state.user.phone || '';
       document.getElementById('edit-profile-bio').value = state.user.bio || '';
+      document.getElementById('ringtone-name-label').textContent = state.ringtoneName || 'Bawaan';
     }
 
     function enterApp() {
@@ -2810,18 +2872,19 @@
         e.target.value = '';
       });
 
-      // Chat Video upload (<= 700 KB encoded as DataURL for real-time Firestore sync)
+      // Chat Video upload (native Blob URL locally for instant Android Chrome playback + DataURL for Firestore if <= 700 KB)
       document.getElementById('video-file-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
         document.getElementById('attach-popover').classList.add('hidden');
+        const blobUrl = URL.createObjectURL(file);
         if (file.size <= 700000) {
           const reader = new FileReader();
-          reader.onload = ev => sendMessage({ type: 'video', src: ev.target.result, fileName: file.name, text: '' });
+          reader.onload = ev => sendMessage({ type: 'video', src: ev.target.result, localSrc: blobUrl, mimeType: file.type || 'video/mp4', fileName: file.name, text: '' });
           reader.readAsDataURL(file);
         } else {
-          showToast('Video >700 KB: hanya diputar lokal (butuh Storage untuk kirim lintas HP).', 'info');
-          sendMessage({ type: 'video', src: URL.createObjectURL(file), fileName: file.name, text: '' });
+          showToast('Video >700 KB: diputar lokal di perangkat ini (butuh Firebase Storage agar terkirim utuh ke HP lain).', 'info');
+          sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: file.type || 'video/mp4', fileName: file.name, text: '' });
         }
         e.target.value = '';
       });
@@ -3171,6 +3234,7 @@
       });
 
       document.getElementById('btn-incoming-decline').addEventListener('click', () => {
+        stopRinging();
         document.getElementById('modal-incoming-call').classList.add('hidden');
         if (cloudReady && state.user) {
           const myDigits = canonicalPhoneDigits(state.user.phone);
@@ -3180,6 +3244,7 @@
       });
 
       document.getElementById('btn-incoming-accept').addEventListener('click', () => {
+        stopRinging();
         document.getElementById('modal-incoming-call').classList.add('hidden');
         if (incomingCallData) {
           startCallModal(
@@ -3211,6 +3276,79 @@
         showToast(nextMuted ? 'Speaker dibisukan' : 'Speaker aktif', 'info');
       });
 
+      document.getElementById('btn-call-flip-cam').addEventListener('click', async () => {
+        if (!currentCallIsVideo || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        callFacing = callFacing === 'user' ? 'environment' : 'user';
+        try {
+          const newStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: callFacing } },
+            audio: false
+          });
+          const newTrack = newStream.getVideoTracks()[0];
+          if (!newTrack) return;
+          if (callLocalStream) {
+            callLocalStream.getVideoTracks().forEach(t => { t.stop(); callLocalStream.removeTrack(t); });
+            callLocalStream.addTrack(newTrack);
+          } else {
+            callLocalStream = newStream;
+          }
+          const lVid = document.getElementById('call-local-video');
+          if (lVid) {
+            lVid.srcObject = callLocalStream;
+            lVid.classList.remove('hidden');
+          }
+          if (rtcPeer) {
+            const sender = rtcPeer.getSenders().find(s => s.track && s.track.kind === 'video');
+            if (sender) await sender.replaceTrack(newTrack);
+          }
+          showToast(callFacing === 'user' ? 'Kamera depan aktif' : 'Kamera belakang aktif', 'info');
+        } catch {
+          showToast('Tidak bisa mengganti kamera di perangkat ini.', 'error');
+        }
+      });
+
+      // Custom local ringtone picker
+      document.getElementById('ringtone-file-input').addEventListener('change', e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (activeRingtoneBlobUrl) URL.revokeObjectURL(activeRingtoneBlobUrl);
+        activeRingtoneBlobUrl = URL.createObjectURL(file);
+        state.ringtoneName = file.name;
+        if (file.size <= 500000) {
+          const reader = new FileReader();
+          reader.onload = ev => { state.ringtoneSrc = ev.target.result; saveState(); };
+          reader.readAsDataURL(file);
+        } else {
+          state.ringtoneSrc = null;
+          showToast('Nada dering >500 KB aktif selama sesi ini.', 'info');
+        }
+        document.getElementById('ringtone-name-label').textContent = file.name;
+        saveState();
+        showToast('Nada dering panggilan diubah!', 'success');
+        e.target.value = '';
+      });
+
+      document.getElementById('btn-test-ringtone').addEventListener('click', () => {
+        const player = document.getElementById('ringtone-player');
+        if (player && !player.paused) {
+          stopRinging();
+          return;
+        }
+        startRinging();
+        showToast('Memutar nada dering... ketuk Tes lagi untuk stop.', 'info');
+        setTimeout(() => stopRinging(), 4500);
+      });
+
+      document.getElementById('btn-reset-ringtone').addEventListener('click', () => {
+        stopRinging();
+        if (activeRingtoneBlobUrl) { URL.revokeObjectURL(activeRingtoneBlobUrl); activeRingtoneBlobUrl = null; }
+        state.ringtoneSrc = null;
+        state.ringtoneName = null;
+        document.getElementById('ringtone-name-label').textContent = 'Bawaan';
+        saveState();
+        showToast('Nada dering direset ke bawaan.', 'info');
+      });
+
       // Contact info modal
       document.getElementById('btn-contact-info').addEventListener('click', () => {
         const chat = state.chats.find(c => c.id === state.activeChatId);
@@ -3221,8 +3359,36 @@
         document.getElementById('info-phone').textContent = chat.phone;
         document.getElementById('info-bio').textContent = chat.bio || 'Pengguna NusaChat';
         document.getElementById('info-wa-link').href = `https://wa.me/${sanitizePhoneForWa(chat.phone)}`;
+        document.getElementById('info-edit-name').value = chat.name || '';
+        document.getElementById('info-edit-phone').value = chat.phone || '';
+        document.getElementById('info-edit-box').classList.toggle('hidden', !!chat.isGroup);
         document.getElementById('modal-contact-info').classList.remove('hidden');
       });
+      document.getElementById('btn-save-contact-edit').addEventListener('click', () => {
+        const chat = state.chats.find(c => c.id === state.activeChatId);
+        if (!chat || chat.isGroup) return;
+        const newName = document.getElementById('info-edit-name').value.trim();
+        const rawPhone = document.getElementById('info-edit-phone').value.trim();
+        if (!rawPhone || rawPhone.replace(/[^0-9]/g, '').length < 8) {
+          showToast('Masukkan nomor HP yang valid.', 'error');
+          return;
+        }
+        const digits = canonicalPhoneDigits(rawPhone);
+        chat.name = newName || chat.name;
+        chat.initials = getInitials(chat.name);
+        chat.phone = '+' + digits.slice(0, 2) + ' ' + digits.slice(2);
+        document.getElementById('active-chat-name').textContent = chat.name;
+        document.getElementById('info-name').textContent = chat.name;
+        document.getElementById('info-phone').textContent = chat.phone;
+        document.getElementById('info-wa-link').href = `https://wa.me/${digits}`;
+        document.getElementById('btn-open-real-wa').href = `https://wa.me/${digits}`;
+        listenCloudMessagesForChat(chat);
+        renderChatList();
+        renderMessages();
+        saveState();
+        showToast('Nomor HP & kontak berhasil diperbarui!', 'success');
+      });
+
       document.getElementById('btn-clear-chat').addEventListener('click', async () => {
         const chat = state.chats.find(c => c.id === state.activeChatId);
         if (!chat) return;
@@ -3324,14 +3490,14 @@
           document.getElementById('new-status-text').className = `w-full p-4 rounded-2xl bg-gradient-to-br ${selectedStatusBg} text-white placeholder-white/70 text-base font-medium focus:outline-none resize-none`;
         });
       });
-      function setStatusMediaPreview(type, src, fileName) {
-        pendingStatusMedia = { type, src, fileName };
+      function setStatusMediaPreview(type, src, fileName, mimeType = '') {
+        pendingStatusMedia = { type, src, fileName, mimeType };
         const wrap = document.getElementById('status-media-preview');
         const body = document.getElementById('status-media-preview-body');
         if (type === 'image') {
           body.innerHTML = `<img src="${src}" alt="Preview" class="max-h-52 w-full object-contain" />`;
         } else if (type === 'video') {
-          body.innerHTML = `<video src="${src}" controls playsinline class="max-h-52 w-full bg-black"></video>`;
+          body.innerHTML = `<video controls playsinline muted preload="auto" class="max-h-52 w-full bg-black"><source src="${src}" type="${mimeType || 'video/mp4'}" /></video>`;
         } else if (type === 'audio') {
           body.innerHTML = `<div class="w-full p-4 space-y-2 text-white"><p class="text-xs font-semibold truncate">🎵 ${escapeHtml(fileName || 'Audio')}</p><audio src="${src}" controls class="w-full h-9"></audio></div>`;
         }
@@ -3356,13 +3522,18 @@
       document.getElementById('status-video-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const blobUrl = URL.createObjectURL(file);
+        setStatusMediaPreview('video', blobUrl, file.name, file.type || 'video/mp4');
         if (file.size <= 700000) {
           const reader = new FileReader();
-          reader.onload = ev => setStatusMediaPreview('video', ev.target.result, file.name);
+          reader.onload = ev => {
+            if (pendingStatusMedia && pendingStatusMedia.fileName === file.name) {
+              pendingStatusMedia.cloudSrc = ev.target.result;
+            }
+          };
           reader.readAsDataURL(file);
         } else {
-          showToast('Video >700 KB: hanya tampil di perangkat ini.', 'info');
-          setStatusMediaPreview('video', URL.createObjectURL(file), file.name);
+          showToast('Video >700 KB: tampil lokal di perangkat ini (butuh Firebase Storage untuk lintas HP).', 'info');
         }
         e.target.value = '';
       });
@@ -3408,7 +3579,7 @@
         if (cloudReady) {
           fbDb.collection('statuses').doc(entry.id).set({
             ...entry,
-            mediaSrc: (entry.mediaSrc && !String(entry.mediaSrc).startsWith('blob:')) ? entry.mediaSrc : null,
+            mediaSrc: (pendingStatusMedia && pendingStatusMedia.cloudSrc) ? pendingStatusMedia.cloudSrc : ((entry.mediaSrc && !String(entry.mediaSrc).startsWith('blob:')) ? entry.mediaSrc : null),
             ts: firebase.firestore.FieldValue.serverTimestamp()
           }).catch(() => {});
         }
@@ -3425,14 +3596,21 @@
       // Save Profile
       document.getElementById('btn-save-profile').addEventListener('click', () => {
         const name = document.getElementById('edit-profile-name').value.trim();
+        const rawPhone = document.getElementById('edit-profile-phone').value.trim();
         const bio = document.getElementById('edit-profile-bio').value.trim();
         if (name) state.user.name = name;
+        if (rawPhone && rawPhone.replace(/[^0-9]/g, '').length >= 8) {
+          const digits = canonicalPhoneDigits(rawPhone);
+          state.user.phone = '+' + digits.slice(0, 2) + ' ' + digits.slice(2);
+          document.getElementById('sidebar-phone-label').textContent = state.user.phone;
+          listenIncomingCalls();
+        }
         state.user.bio = bio;
         document.getElementById('rail-profile-btn').innerHTML = userAvatarHtml('w-10 h-10 text-xs');
         syncUserToCloud();
         renderSettings();
         saveState();
-        showToast('Profil diperbarui!', 'success');
+        showToast('Profil & nomor HP diperbarui!', 'success');
       });
 
       // Logout
