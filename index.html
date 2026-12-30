@@ -1314,16 +1314,34 @@
           snap.forEach(doc => {
             const d = doc.data();
             const existingLocal = chat.messages.find(lm => lm.id === doc.id);
-            const resolvedLocalSrc = d.deletedForAll ? null : (existingLocal && existingLocal.localSrc ? existingLocal.localSrc : null);
-            const resolvedSrc = d.deletedForAll ? null : (d.src || (existingLocal && existingLocal.src ? existingLocal.src : null));
+            let resolvedLocalSrc = d.deletedForAll ? null : (existingLocal && existingLocal.localSrc ? existingLocal.localSrc : (mediaBlobCache[doc.id] || null));
+            let resolvedSrc = d.deletedForAll ? null : (d.src || (existingLocal && existingLocal.src ? existingLocal.src : null));
+            if (!d.deletedForAll && d.type === 'video' && !resolvedLocalSrc && resolvedSrc && String(resolvedSrc).startsWith('data:')) {
+              resolvedLocalSrc = dataUrlToBlobUrl(resolvedSrc, d.mimeType || 'video/mp4');
+              mediaBlobCache[doc.id] = resolvedLocalSrc;
+            }
+            if (!d.deletedForAll && !resolvedLocalSrc && d.chunkCount > 0) {
+              downloadChunkedBlobUrl(fbDb.collection('rooms').doc(roomId).collection('messages').doc(doc.id), doc.id, d.mimeType || 'video/mp4')
+                .then(url => {
+                  if (url) {
+                    const target = chat.messages.find(m => m.id === doc.id);
+                    if (target) {
+                      target.localSrc = url;
+                      target.src = url;
+                      if (state.activeChatId === chat.id) renderMessages();
+                    }
+                  }
+                });
+            }
             msgs.push({
               id: doc.id,
               sender: d.senderPhone === myPhoneDigits ? 'me' : 'them',
               senderName: d.senderPhone !== myPhoneDigits && chat.isGroup ? d.senderName : undefined,
               type: d.type || 'text',
               text: d.text || '',
-              src: resolvedSrc,
+              src: resolvedSrc || resolvedLocalSrc,
               localSrc: resolvedLocalSrc,
+              chunkCount: d.chunkCount || 0,
               mimeType: d.mimeType || (existingLocal && existingLocal.mimeType ? existingLocal.mimeType : null),
               fileName: d.fileName || null,
               fileSize: d.fileSize || null,
@@ -1369,9 +1387,26 @@
               return;
             }
             const existing = state.statuses.find(ls => ls.id === doc.id);
-            const resolvedLocal = existing && existing.localSrc ? existing.localSrc : null;
-            const resolvedSrc = d.mediaSrc || (existing && existing.mediaSrc ? existing.mediaSrc : null);
-            list.push({ id: doc.id, ...d, createdAtMs: created, mediaSrc: resolvedSrc, localSrc: resolvedLocal, mimeType: d.mimeType || (existing && existing.mimeType ? existing.mimeType : null) });
+            let resolvedLocal = (existing && existing.localSrc) ? existing.localSrc : (mediaBlobCache['st_' + doc.id] || null);
+            let resolvedSrc = d.mediaSrc || (existing && existing.mediaSrc ? existing.mediaSrc : null);
+            if (d.mediaType === 'video' && !resolvedLocal && resolvedSrc && String(resolvedSrc).startsWith('data:')) {
+              resolvedLocal = dataUrlToBlobUrl(resolvedSrc, d.mimeType || 'video/mp4');
+              mediaBlobCache['st_' + doc.id] = resolvedLocal;
+            }
+            if (!resolvedLocal && d.chunkCount > 0) {
+              downloadChunkedBlobUrl(fbDb.collection('statuses').doc(doc.id), 'st_' + doc.id, d.mimeType || 'video/mp4')
+                .then(url => {
+                  if (url) {
+                    const target = state.statuses.find(s => s.id === doc.id);
+                    if (target) {
+                      target.localSrc = url;
+                      target.mediaSrc = url;
+                      if (activeViewerStatusId === doc.id) openStatusViewer(doc.id);
+                    }
+                  }
+                });
+            }
+            list.push({ id: doc.id, ...d, createdAtMs: created, mediaSrc: resolvedSrc || resolvedLocal, localSrc: resolvedLocal, mimeType: d.mimeType || (existing && existing.mimeType ? existing.mimeType : null) });
           });
           if (list.length > 0) {
             state.statuses = list;
@@ -1433,6 +1468,60 @@
         const tx = db.transaction(RINGTONE_STORE, 'readwrite');
         tx.objectStore(RINGTONE_STORE).delete('custom_ringtone');
       } catch {}
+    }
+
+    const CHUNK_SIZE = 500000; // 500 KB per Firestore chunk (safe below 1 MB doc limit)
+    const MAX_CHUNKED_FILE_BYTES = 4 * 1024 * 1024; // up to 4 MB videos on free Spark plan
+    const mediaBlobCache = {}; // { id: blobUrl }
+
+    function dataUrlToBlobUrl(dataUrl, fallbackMime = 'video/mp4') {
+      try {
+        const parts = String(dataUrl).split(',');
+        if (parts.length < 2) return dataUrl;
+        const mimeMatch = parts[0].match(/:(.*?);/);
+        const mime = (mimeMatch && mimeMatch[1]) || fallbackMime;
+        const bin = atob(parts[1]);
+        const len = bin.length;
+        const arr = new Uint8Array(len);
+        for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+        return URL.createObjectURL(new Blob([arr], { type: mime }));
+      } catch {
+        return dataUrl;
+      }
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = ev => resolve(ev.target.result);
+        r.onerror = () => reject(new Error('Read error'));
+        r.readAsDataURL(file);
+      });
+    }
+
+    async function uploadChunkedDataUrl(docRef, dataUrl) {
+      const total = Math.ceil(dataUrl.length / CHUNK_SIZE);
+      for (let i = 0; i < total; i++) {
+        const slice = dataUrl.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+        await docRef.collection('chunks').doc(String(i).padStart(4, '0')).set({ data: slice, idx: i });
+      }
+      return total;
+    }
+
+    async function downloadChunkedBlobUrl(docRef, cacheKey, fallbackMime = 'video/mp4') {
+      if (mediaBlobCache[cacheKey]) return mediaBlobCache[cacheKey];
+      try {
+        const snap = await docRef.collection('chunks').orderBy('idx', 'asc').get();
+        if (snap.empty) return null;
+        let full = '';
+        snap.forEach(d => { full += (d.data().data || ''); });
+        if (!full) return null;
+        const url = dataUrlToBlobUrl(full, fallbackMime);
+        mediaBlobCache[cacheKey] = url;
+        return url;
+      } catch {
+        return null;
+      }
     }
     const EMOJIS = ['😀','😂','😍','🥰','😎','🥳','🤔','😅','😭','👍','👏','🙏','❤️','🔥','✨','🎉','💯','🤝','☕','🍜','🚀','💡','📌','✅','⚡','🎯','😴','🤩'];
     const QUICK_REACTIONS = ['❤️','😂','👍','🔥','😮'];
@@ -1642,7 +1731,7 @@
       const dl = document.getElementById('lightbox-download');
       if (isVideo) {
         img.classList.add('hidden');
-        vid.innerHTML = `<source src="${src}" type="${arguments[3] || 'video/mp4'}" />`;
+        vid.src = src;
         vid.load();
         vid.classList.remove('hidden');
         vid.play().catch(() => {});
@@ -1984,7 +2073,7 @@
         } else if (m.type === 'video') {
           contentHtml = m.src
             ? `<div class="space-y-1.5">
-                 <video controls playsinline preload="auto" class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black w-full"><source src="${m.localSrc || m.src}" type="${m.mimeType || 'video/mp4'}" /></video>
+                 <video src="${m.localSrc || m.src}" controls playsinline preload="metadata" class="rounded-xl max-w-[240px] sm:max-w-[300px] max-h-64 bg-black w-full"></video>
                  <div class="flex items-center gap-2">
                    <button type="button" data-open-video="${m.localSrc || m.src}" data-open-mime="${escapeHtml(m.mimeType || 'video/mp4')}" data-open-name="${escapeHtml(m.fileName || 'video.mp4')}" class="px-2.5 py-1 rounded-lg ${isMe ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-slate-200 dark:bg-slate-700'} text-[10px] font-semibold flex items-center gap-1 transition">
                      <i data-lucide="maximize-2" class="w-3 h-3"></i> Buka Penuh
@@ -2248,23 +2337,43 @@
           ? 'group_' + chat.id
           : normalizeRoomId(state.user.phone, chat.phone);
         const myPhoneDigits = canonicalPhoneDigits(state.user.phone);
-        fbDb.collection('rooms').doc(roomId).collection('messages').doc(msg.id).set({
-          senderPhone: myPhoneDigits,
-          senderName: state.user.name,
-          type: msg.type || 'text',
-          text: msg.text || '',
-          src: (msg.src && !String(msg.src).startsWith('blob:')) ? msg.src : null,
-          fileName: msg.fileName || null,
-          fileSize: msg.fileSize || null,
-          lat: msg.lat || null,
-          lng: msg.lng || null,
-          label: msg.label || null,
-          duration: msg.duration || null,
-          time: msg.time,
-          status: 'read',
-          deletedForAll: false,
-          ts: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
+        const msgRef = fbDb.collection('rooms').doc(roomId).collection('messages').doc(msg.id);
+        const rawDataUrl = (msg.cloudDataUrl && String(msg.cloudDataUrl).startsWith('data:'))
+          ? msg.cloudDataUrl
+          : ((msg.src && String(msg.src).startsWith('data:')) ? msg.src : null);
+
+        (async () => {
+          try {
+            let inlineSrc = null;
+            let chunkCount = 0;
+            if (rawDataUrl) {
+              if (rawDataUrl.length <= 650000) {
+                inlineSrc = rawDataUrl;
+              } else {
+                chunkCount = await uploadChunkedDataUrl(msgRef, rawDataUrl);
+              }
+            }
+            await msgRef.set({
+              senderPhone: myPhoneDigits,
+              senderName: state.user.name,
+              type: msg.type || 'text',
+              text: msg.text || '',
+              src: inlineSrc,
+              chunkCount,
+              mimeType: msg.mimeType || null,
+              fileName: msg.fileName || null,
+              fileSize: msg.fileSize || null,
+              lat: msg.lat || null,
+              lng: msg.lng || null,
+              label: msg.label || null,
+              duration: msg.duration || null,
+              time: msg.time,
+              status: 'read',
+              deletedForAll: false,
+              ts: firebase.firestore.FieldValue.serverTimestamp()
+            });
+          } catch {}
+        })();
         return;
       }
 
@@ -2378,7 +2487,9 @@
         textEl.className = 'text-base sm:text-lg font-semibold text-center leading-snug drop-shadow';
       } else if (st.mediaType === 'video' && (st.localSrc || st.mediaSrc)) {
         const vSrc = st.localSrc || st.mediaSrc;
-        mediaBox.innerHTML = `<video controls autoplay playsinline preload="auto" class="max-h-[50vh] max-w-full rounded-2xl bg-black shadow-lg"><source src="${vSrc}" type="${st.mimeType || 'video/mp4'}" /></video>`;
+        mediaBox.innerHTML = `<video id="viewer-video-el" src="${vSrc}" controls autoplay muted playsinline preload="auto" class="max-h-[50vh] max-w-full rounded-2xl bg-black shadow-lg"></video>`;
+        const vv = document.getElementById('viewer-video-el');
+        if (vv) vv.play().catch(() => {});
         mediaBox.classList.remove('hidden');
         textEl.className = 'text-base sm:text-lg font-semibold text-center leading-snug drop-shadow';
       } else if (st.mediaType === 'audio' && st.mediaSrc) {
@@ -2931,19 +3042,24 @@
         e.target.value = '';
       });
 
-      // Chat Video upload (native Blob URL locally for instant Android Chrome playback + DataURL for Firestore if <= 700 KB)
-      document.getElementById('video-file-input').addEventListener('change', e => {
+      // Chat Video upload (native Blob URL locally + chunked Firestore sync up to 4 MB on free Spark plan!)
+      document.getElementById('video-file-input').addEventListener('change', async e => {
         const file = e.target.files?.[0];
         if (!file) return;
         document.getElementById('attach-popover').classList.add('hidden');
         const blobUrl = URL.createObjectURL(file);
-        if (file.size <= 700000) {
-          const reader = new FileReader();
-          reader.onload = ev => sendMessage({ type: 'video', src: ev.target.result, localSrc: blobUrl, mimeType: file.type || 'video/mp4', fileName: file.name, text: '' });
-          reader.readAsDataURL(file);
+        const mime = file.type || 'video/mp4';
+        if (file.size <= MAX_CHUNKED_FILE_BYTES) {
+          showToast('Memproses video untuk dikirim...', 'info');
+          try {
+            const dataUrl = await readFileAsDataUrl(file);
+            sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, cloudDataUrl: dataUrl, mimeType: mime, fileName: file.name, text: '' });
+          } catch {
+            sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
+          }
         } else {
-          showToast('Video >700 KB: diputar lokal di perangkat ini (butuh Firebase Storage agar terkirim utuh ke HP lain).', 'info');
-          sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: file.type || 'video/mp4', fileName: file.name, text: '' });
+          showToast('Video >4 MB: hanya diputar lokal di HP ini (batasi ukuran <= 4 MB untuk kirim lintas HP).', 'info');
+          sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
         }
         e.target.value = '';
       });
@@ -3596,7 +3712,7 @@
         if (type === 'image') {
           body.innerHTML = `<img src="${src}" alt="Preview" class="max-h-52 w-full object-contain" />`;
         } else if (type === 'video') {
-          body.innerHTML = `<video controls playsinline muted preload="auto" class="max-h-52 w-full bg-black"><source src="${src}" type="${mimeType || 'video/mp4'}" /></video>`;
+          body.innerHTML = `<video src="${src}" controls playsinline muted preload="metadata" class="max-h-52 w-full bg-black"></video>`;
         } else if (type === 'audio') {
           body.innerHTML = `<div class="w-full p-4 space-y-2 text-white"><p class="text-xs font-semibold truncate">🎵 ${escapeHtml(fileName || 'Audio')}</p><audio src="${src}" controls class="w-full h-9"></audio></div>`;
         }
@@ -3618,21 +3734,21 @@
         e.target.value = '';
       });
 
-      document.getElementById('status-video-input').addEventListener('change', e => {
+      document.getElementById('status-video-input').addEventListener('change', async e => {
         const file = e.target.files?.[0];
         if (!file) return;
         const blobUrl = URL.createObjectURL(file);
-        setStatusMediaPreview('video', blobUrl, file.name, file.type || 'video/mp4');
-        if (file.size <= 700000) {
-          const reader = new FileReader();
-          reader.onload = ev => {
+        const mime = file.type || 'video/mp4';
+        setStatusMediaPreview('video', blobUrl, file.name, mime);
+        if (file.size <= MAX_CHUNKED_FILE_BYTES) {
+          try {
+            const dataUrl = await readFileAsDataUrl(file);
             if (pendingStatusMedia && pendingStatusMedia.fileName === file.name) {
-              pendingStatusMedia.cloudSrc = ev.target.result;
+              pendingStatusMedia.cloudSrc = dataUrl;
             }
-          };
-          reader.readAsDataURL(file);
+          } catch {}
         } else {
-          showToast('Video >700 KB: tampil lokal di perangkat ini (butuh Firebase Storage untuk lintas HP).', 'info');
+          showToast('Video >4 MB: hanya tampil lokal di HP ini (batasi <= 4 MB untuk sinkron antar HP).', 'info');
         }
         e.target.value = '';
       });
@@ -3677,12 +3793,44 @@
         };
         state.myStatus = entry;
         state.statuses.unshift(entry);
+        if (entry.localSrc) mediaBlobCache['st_' + entry.id] = entry.localSrc;
         if (cloudReady) {
-          fbDb.collection('statuses').doc(entry.id).set({
-            ...entry,
-            mediaSrc: (pendingStatusMedia && pendingStatusMedia.cloudSrc) ? pendingStatusMedia.cloudSrc : ((entry.mediaSrc && !String(entry.mediaSrc).startsWith('blob:')) ? entry.mediaSrc : null),
-            ts: firebase.firestore.FieldValue.serverTimestamp()
-          }).catch(() => {});
+          const stRef = fbDb.collection('statuses').doc(entry.id);
+          const rawCloudSrc = (pendingStatusMedia && pendingStatusMedia.cloudSrc)
+            ? pendingStatusMedia.cloudSrc
+            : ((entry.mediaSrc && String(entry.mediaSrc).startsWith('data:')) ? entry.mediaSrc : null);
+          (async () => {
+            try {
+              let inlineSrc = null;
+              let chunkCount = 0;
+              if (rawCloudSrc) {
+                if (rawCloudSrc.length <= 650000) {
+                  inlineSrc = rawCloudSrc;
+                } else {
+                  chunkCount = await uploadChunkedDataUrl(stRef, rawCloudSrc);
+                }
+              }
+              await stRef.set({
+                id: entry.id,
+                name: entry.name,
+                initials: entry.initials,
+                grad: entry.grad,
+                bg: entry.bg,
+                time: entry.time,
+                createdAtMs: entry.createdAtMs,
+                ownerPhone: entry.ownerPhone,
+                avatarSrc: entry.avatarSrc || null,
+                text: entry.text || '',
+                mediaType: entry.mediaType,
+                mediaSrc: inlineSrc,
+                chunkCount,
+                mimeType: entry.mimeType || null,
+                fileName: entry.fileName || null,
+                viewed: false,
+                ts: firebase.firestore.FieldValue.serverTimestamp()
+              });
+            } catch {}
+          })();
         }
         pendingStatusMedia = null;
         document.getElementById('status-media-preview').classList.add('hidden');
