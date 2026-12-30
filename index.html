@@ -1090,6 +1090,43 @@
       appId: "1:772055139292:web:4165febea29d5451abc519"
     };
 
+    // Konfigurasi Cloudinary (Gratis — penyimpanan video & media lintas HP tanpa batas 4 MB Firestore)
+    const CLOUDINARY_CONFIG = {
+      cloudName: "wryzc7wl",
+      uploadPresets: ["nusachat_media", "nusachat_video"],
+      folder: "nusachat"
+    };
+
+    async function uploadToCloudinary(file, resourceType = 'video') {
+      if (!file || !CLOUDINARY_CONFIG.cloudName) return null;
+      let lastErr = null;
+      for (const preset of CLOUDINARY_CONFIG.uploadPresets) {
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('upload_preset', preset);
+          if (CLOUDINARY_CONFIG.folder) fd.append('folder', CLOUDINARY_CONFIG.folder);
+          const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/${resourceType}/upload`, {
+            method: 'POST',
+            body: fd
+          });
+          const data = await resp.json();
+          if (resp.ok && data && data.secure_url) {
+            return data.secure_url;
+          }
+          lastErr = new Error((data && data.error && data.error.message) || 'Upload Cloudinary gagal');
+          const msg = String(lastErr.message).toLowerCase();
+          if (msg.includes('preset') || msg.includes('unsigned') || msg.includes('not found')) {
+            continue;
+          }
+          throw lastErr;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('Upload Cloudinary gagal');
+    }
+
     let fbDb = null;
     let fbStorage = null;
     let cloudReady = false;
@@ -2373,7 +2410,9 @@
         replyTo: replyingTo ? { ...replyingTo } : null,
         ...payload
       };
+      let videoFileForCloud = null;
       if (msg.type === 'video' && pendingChatVideoFile) {
+        videoFileForCloud = pendingChatVideoFile;
         saveMediaBlobToIDB(msg.id, pendingChatVideoFile);
         mediaBlobCache[msg.id] = msg.localSrc || URL.createObjectURL(pendingChatVideoFile);
         msg.localSrc = mediaBlobCache[msg.id];
@@ -2402,7 +2441,26 @@
           try {
             let inlineSrc = null;
             let chunkCount = 0;
-            if (rawDataUrl) {
+            let usedCloudinary = false;
+            if (msg.type === 'video' && videoFileForCloud) {
+              try {
+                const cloudUrl = await uploadToCloudinary(videoFileForCloud, 'video');
+                if (cloudUrl) {
+                  inlineSrc = cloudUrl;
+                  msg.src = cloudUrl;
+                  msg.localSrc = cloudUrl;
+                  mediaBlobCache[msg.id] = cloudUrl;
+                  usedCloudinary = true;
+                  saveState();
+                }
+              } catch (cErr) {
+                console.warn('Cloudinary chat video fallback:', cErr);
+                if (!rawDataUrl) {
+                  showToast('Gagal unggah video ke Cloudinary: ' + (cErr?.message || 'cek preset/koneksi'), 'error');
+                }
+              }
+            }
+            if (!inlineSrc && rawDataUrl) {
               if (rawDataUrl.length <= 650000) {
                 inlineSrc = rawDataUrl;
               } else {
@@ -2428,8 +2486,8 @@
               deletedForAll: false,
               ts: firebase.firestore.FieldValue.serverTimestamp()
             });
-            if (msg.type === 'video' && rawDataUrl) {
-              showToast('Video terkirim ke cloud!', 'success');
+            if (msg.type === 'video' && (usedCloudinary || rawDataUrl)) {
+              showToast(usedCloudinary ? 'Video terkirim ke Cloudinary!' : 'Video terkirim ke cloud!', 'success');
             }
           } catch (err) {
             if (msg.type === 'video') {
@@ -3134,7 +3192,7 @@
             sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
           }
         } else {
-          showToast('Video >4 MB: tersimpan lokal di HP ini (untuk kirim lintas HP gunakan ≤4 MB).', 'info');
+          showToast('Mengunggah video ke Cloudinary...', 'info');
           sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
         }
         e.target.value = '';
@@ -3825,7 +3883,7 @@
             }
           } catch {}
         } else {
-          showToast('Video >4 MB: tersimpan lokal di HP ini (untuk lintas HP gunakan ≤4 MB).', 'info');
+          showToast('Video siap diunggah ke Cloudinary saat dibagikan.', 'info');
         }
         e.target.value = '';
       });
@@ -3871,7 +3929,9 @@
         state.myStatus = entry;
         state.statuses.unshift(entry);
         if (entry.localSrc) mediaBlobCache['st_' + entry.id] = entry.localSrc;
+        let statusVideoFileForCloud = null;
         if (entry.mediaType === 'video' && pendingStatusVideoFile) {
+          statusVideoFileForCloud = pendingStatusVideoFile;
           saveMediaBlobToIDB('st_' + entry.id, pendingStatusVideoFile);
           pendingStatusVideoFile = null;
         }
@@ -3884,7 +3944,26 @@
             try {
               let inlineSrc = null;
               let chunkCount = 0;
-              if (rawCloudSrc) {
+              let usedCloudinary = false;
+              if (entry.mediaType === 'video' && statusVideoFileForCloud) {
+                try {
+                  const cloudUrl = await uploadToCloudinary(statusVideoFileForCloud, 'video');
+                  if (cloudUrl) {
+                    inlineSrc = cloudUrl;
+                    entry.mediaSrc = cloudUrl;
+                    entry.localSrc = cloudUrl;
+                    mediaBlobCache['st_' + entry.id] = cloudUrl;
+                    usedCloudinary = true;
+                    saveState();
+                  }
+                } catch (cErr) {
+                  console.warn('Cloudinary status video fallback:', cErr);
+                  if (!rawCloudSrc) {
+                    showToast('Gagal unggah status video ke Cloudinary: ' + (cErr?.message || 'cek preset/koneksi'), 'error');
+                  }
+                }
+              }
+              if (!inlineSrc && rawCloudSrc) {
                 if (rawCloudSrc.length <= 650000) {
                   inlineSrc = rawCloudSrc;
                 } else {
@@ -3910,8 +3989,8 @@
                 viewed: false,
                 ts: firebase.firestore.FieldValue.serverTimestamp()
               });
-              if (entry.mediaType === 'video' && rawCloudSrc) {
-                showToast('Status video tersinkron ke cloud!', 'success');
+              if (entry.mediaType === 'video' && (usedCloudinary || rawCloudSrc)) {
+                showToast(usedCloudinary ? 'Status video tersinkron ke Cloudinary!' : 'Status video tersinkron ke cloud!', 'success');
               }
             } catch (err) {
               if (entry.mediaType === 'video') {
