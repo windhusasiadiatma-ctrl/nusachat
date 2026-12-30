@@ -1112,7 +1112,11 @@
           });
           const data = await resp.json();
           if (resp.ok && data && data.secure_url) {
-            return data.secure_url;
+            let finalUrl = data.secure_url;
+            if (resourceType === 'video' && finalUrl.includes('/video/upload/') && !finalUrl.includes('/f_mp4')) {
+              finalUrl = finalUrl.replace('/video/upload/', '/video/upload/f_mp4,vc_h264,q_auto/');
+            }
+            return finalUrl;
           }
           lastErr = new Error((data && data.error && data.error.message) || 'Upload Cloudinary gagal');
           const msg = String(lastErr.message).toLowerCase();
@@ -1351,8 +1355,9 @@
           snap.forEach(doc => {
             const d = doc.data();
             const existingLocal = chat.messages.find(lm => lm.id === doc.id);
-            let resolvedLocalSrc = d.deletedForAll ? null : (existingLocal && existingLocal.localSrc ? existingLocal.localSrc : (mediaBlobCache[doc.id] || null));
+            let resolvedLocalSrc = d.deletedForAll ? null : ((d.src && String(d.src).startsWith('https://')) ? d.src : (existingLocal && existingLocal.localSrc ? existingLocal.localSrc : (mediaBlobCache[doc.id] || null)));
             let resolvedSrc = d.deletedForAll ? null : (d.src || (existingLocal && existingLocal.src ? existingLocal.src : null));
+            if (!d.deletedForAll && d.src && String(d.src).startsWith('https://')) mediaBlobCache[doc.id] = d.src;
             if (!d.deletedForAll && d.type === 'video' && !resolvedLocalSrc && resolvedSrc && String(resolvedSrc).startsWith('data:')) {
               resolvedLocalSrc = dataUrlToBlobUrl(resolvedSrc, d.mimeType || 'video/mp4');
               mediaBlobCache[doc.id] = resolvedLocalSrc;
@@ -1424,8 +1429,9 @@
               return;
             }
             const existing = state.statuses.find(ls => ls.id === doc.id);
-            let resolvedLocal = (existing && existing.localSrc) ? existing.localSrc : (mediaBlobCache['st_' + doc.id] || null);
+            let resolvedLocal = (d.mediaSrc && String(d.mediaSrc).startsWith('https://')) ? d.mediaSrc : ((existing && existing.localSrc) ? existing.localSrc : (mediaBlobCache['st_' + doc.id] || null));
             let resolvedSrc = d.mediaSrc || (existing && existing.mediaSrc ? existing.mediaSrc : null);
+            if (d.mediaSrc && String(d.mediaSrc).startsWith('https://')) mediaBlobCache['st_' + doc.id] = d.mediaSrc;
             if (d.mediaType === 'video' && !resolvedLocal && resolvedSrc && String(resolvedSrc).startsWith('data:')) {
               resolvedLocal = dataUrlToBlobUrl(resolvedSrc, d.mimeType || 'video/mp4');
               mediaBlobCache['st_' + doc.id] = resolvedLocal;
@@ -1545,6 +1551,14 @@
     const CHUNK_SIZE = 500000; // 500 KB per Firestore chunk (safe below 1 MB doc limit)
     const MAX_CHUNKED_FILE_BYTES = 4 * 1024 * 1024; // up to 4 MB videos on free Spark plan
     const mediaBlobCache = {}; // { id: blobUrl }
+
+    function pickBestVideoUrl(cacheUrl, localSrc, cloudSrc) {
+      const c = (cloudSrc && String(cloudSrc).startsWith('https://')) ? cloudSrc : null;
+      if (c) return c;
+      const l = (localSrc && String(localSrc).startsWith('https://')) ? localSrc : null;
+      if (l) return l;
+      return cacheUrl || localSrc || cloudSrc || null;
+    }
 
     function dataUrlToBlobUrl(dataUrl, fallbackMime = 'video/mp4') {
       try {
@@ -2148,7 +2162,7 @@
             ? `<img src="${m.src}" data-lightbox-src="${m.src}" data-lightbox-name="${escapeHtml(m.fileName || 'gambar.jpg')}" alt="Gambar" class="rounded-xl max-w-[240px] sm:max-w-[280px] max-h-64 object-cover mb-1 cursor-pointer hover:opacity-90 transition" />${m.text ? `<p class="text-sm leading-relaxed mt-1">${escapeHtml(m.text)}</p>` : ''}`
             : `<div class="flex items-center gap-2 text-xs py-1 opacity-85"><i data-lucide="image" class="w-4 h-4 shrink-0"></i><span>${escapeHtml(m.fileName || 'Gambar (gagal dimuat)')}</span></div>`;
         } else if (m.type === 'video') {
-          const playUrl = mediaBlobCache[m.id] || m.localSrc || m.src;
+          const playUrl = pickBestVideoUrl(mediaBlobCache[m.id], m.localSrc, m.src);
           if (!playUrl) {
             loadMediaBlobUrlFromIDB(m.id).then(url => {
               if (url && state.activeChatId === chat.id) {
@@ -2452,6 +2466,7 @@
                   mediaBlobCache[msg.id] = cloudUrl;
                   usedCloudinary = true;
                   saveState();
+                  if (state.activeChatId === chat.id) renderMessages();
                 }
               } catch (cErr) {
                 console.warn('Cloudinary chat video fallback:', cErr);
@@ -2607,7 +2622,7 @@
         mediaBox.classList.remove('hidden');
         textEl.className = 'text-base sm:text-lg font-semibold text-center leading-snug drop-shadow';
       } else if (st.mediaType === 'video') {
-        const vSrc = mediaBlobCache['st_' + st.id] || st.localSrc || st.mediaSrc;
+        const vSrc = pickBestVideoUrl(mediaBlobCache['st_' + st.id], st.localSrc, st.mediaSrc);
         if (vSrc) {
           mediaBox.innerHTML = `<video id="viewer-video-el" src="${vSrc}" controls autoplay muted playsinline preload="auto" class="w-full min-h-[180px] max-h-[50vh] rounded-2xl bg-black shadow-lg"></video>`;
           const vv = document.getElementById('viewer-video-el');
@@ -3955,6 +3970,8 @@
                     mediaBlobCache['st_' + entry.id] = cloudUrl;
                     usedCloudinary = true;
                     saveState();
+                    if (activeViewerStatusId === entry.id) openStatusViewer(entry.id);
+                    if (state.activeNav === 'status') renderStatuses();
                   }
                 } catch (cErr) {
                   console.warn('Cloudinary status video fallback:', cErr);
