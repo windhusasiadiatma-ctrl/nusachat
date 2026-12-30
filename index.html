@@ -1113,8 +1113,8 @@
           const data = await resp.json();
           if (resp.ok && data && data.secure_url) {
             let finalUrl = data.secure_url;
-            if (resourceType === 'video' && finalUrl.includes('/video/upload/') && !finalUrl.includes('/f_mp4')) {
-              finalUrl = finalUrl.replace('/video/upload/', '/video/upload/f_mp4,vc_h264,q_auto/');
+            if (resourceType === 'video' && /\.(mov|3gp|mkv|avi)$/i.test(finalUrl) && finalUrl.includes('/video/upload/')) {
+              finalUrl = finalUrl.replace('/video/upload/', '/video/upload/f_mp4/').replace(/\.(mov|3gp|mkv|avi)$/i, '.mp4');
             }
             return finalUrl;
           }
@@ -1547,6 +1547,8 @@
 
     let pendingChatVideoFile = null;
     let pendingStatusVideoFile = null;
+    let pendingChatVoiceFile = null;
+    let capturedVideoBlob = null;
 
     const CHUNK_SIZE = 500000; // 500 KB per Firestore chunk (safe below 1 MB doc limit)
     const MAX_CHUNKED_FILE_BYTES = 4 * 1024 * 1024; // up to 4 MB videos on free Spark plan
@@ -2228,16 +2230,28 @@
               </a>
             </div>`;
         } else if (m.type === 'voice') {
-          contentHtml = `
-            <div class="flex items-center gap-2.5 pr-2 py-0.5 min-w-[180px]">
-              <button data-play-voice="${m.id}" class="w-8 h-8 rounded-full ${isMe ? 'bg-white/25 hover:bg-white/35 text-white' : 'bg-accent text-white'} flex items-center justify-center shrink-0 transition">
-                <i data-lucide="play" class="w-4 h-4 ml-0.5"></i>
-              </button>
-              <div class="flex items-center gap-0.5 flex-1 h-6">
-                ${[35,70,45,90,60,80,40,95,55,75,50,65,40].map(h => `<span class="w-1 rounded-full ${isMe ? 'bg-white/75' : 'bg-accent/70'}" style="height:${h}%"></span>`).join('')}
-              </div>
-              <span class="text-[10px] opacity-80 font-mono">${m.duration || '0:07'}</span>
-            </div>`;
+          const voiceUrl = pickBestVideoUrl(mediaBlobCache[m.id], m.localSrc, m.src);
+          if (voiceUrl) {
+            contentHtml = `
+              <div class="min-w-[215px] sm:min-w-[250px] space-y-1 py-0.5">
+                <div class="flex items-center justify-between gap-2 text-[11px] font-semibold opacity-90">
+                  <span class="flex items-center gap-1.5"><i data-lucide="mic" class="w-3.5 h-3.5 shrink-0"></i>Pesan Suara</span>
+                  <span class="font-mono text-[10px] opacity-80">${m.duration || ''}</span>
+                </div>
+                <audio src="${voiceUrl}" controls class="w-full h-9 rounded-lg"></audio>
+              </div>`;
+          } else {
+            contentHtml = `
+              <div class="flex items-center gap-2.5 pr-2 py-0.5 min-w-[180px]">
+                <button data-play-voice="${m.id}" class="w-8 h-8 rounded-full ${isMe ? 'bg-white/25 hover:bg-white/35 text-white' : 'bg-accent text-white'} flex items-center justify-center shrink-0 transition">
+                  <i data-lucide="play" class="w-4 h-4 ml-0.5"></i>
+                </button>
+                <div class="flex items-center gap-0.5 flex-1 h-6">
+                  ${[35,70,45,90,60,80,40,95,55,75,50,65,40].map(h => `<span class="w-1 rounded-full ${isMe ? 'bg-white/75' : 'bg-accent/70'}" style="height:${h}%"></span>`).join('')}
+                </div>
+                <span class="text-[10px] opacity-80 font-mono">${m.duration || '0:07'}</span>
+              </div>`;
+          }
         } else {
           contentHtml = `<p class="text-[13.5px] sm:text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.text)}</p>`;
         }
@@ -2431,6 +2445,12 @@
         mediaBlobCache[msg.id] = msg.localSrc || URL.createObjectURL(pendingChatVideoFile);
         msg.localSrc = mediaBlobCache[msg.id];
         pendingChatVideoFile = null;
+      } else if (msg.type === 'voice' && pendingChatVoiceFile) {
+        videoFileForCloud = pendingChatVoiceFile;
+        saveMediaBlobToIDB(msg.id, pendingChatVoiceFile);
+        mediaBlobCache[msg.id] = msg.localSrc || URL.createObjectURL(pendingChatVoiceFile);
+        msg.localSrc = mediaBlobCache[msg.id];
+        pendingChatVoiceFile = null;
       }
       chat.messages.push(msg);
       replyingTo = null;
@@ -2456,7 +2476,7 @@
             let inlineSrc = null;
             let chunkCount = 0;
             let usedCloudinary = false;
-            if (msg.type === 'video' && videoFileForCloud) {
+            if ((msg.type === 'video' || msg.type === 'voice') && videoFileForCloud) {
               try {
                 const cloudUrl = await uploadToCloudinary(videoFileForCloud, 'video');
                 if (cloudUrl) {
@@ -3169,9 +3189,50 @@
         }
       });
 
-      btnMic.addEventListener('click', () => {
-        const dur = `0:${String(Math.floor(Math.random() * 18) + 4).padStart(2, '0')}`;
-        sendMessage({ type: 'voice', duration: dur, text: '' });
+      let voiceRecorder = null;
+      let voiceChunks = [];
+      let voiceStream = null;
+      let voiceStartMs = 0;
+      const origMicClass = btnMic.className;
+
+      btnMic.addEventListener('click', async () => {
+        if (voiceRecorder && voiceRecorder.state === 'recording') {
+          voiceRecorder.stop();
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+          showToast('Browser ini belum mendukung rekaman mikrofon.', 'error');
+          return;
+        }
+        try {
+          voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          voiceChunks = [];
+          voiceStartMs = Date.now();
+          voiceRecorder = new MediaRecorder(voiceStream);
+          voiceRecorder.ondataavailable = ev => {
+            if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+          };
+          voiceRecorder.onstop = () => {
+            btnMic.className = origMicClass;
+            if (voiceStream) { voiceStream.getTracks().forEach(t => t.stop()); voiceStream = null; }
+            const elapsedSec = Math.max(1, Math.round((Date.now() - voiceStartMs) / 1000));
+            const mm = Math.floor(elapsedSec / 60);
+            const ss = String(elapsedSec % 60).padStart(2, '0');
+            const dur = `${mm}:${ss}`;
+            const blob = new Blob(voiceChunks, { type: voiceRecorder.mimeType || 'audio/webm' });
+            const blobUrl = URL.createObjectURL(blob);
+            pendingChatVoiceFile = blob;
+            showToast('Mengirim pesan suara...', 'info');
+            sendMessage({ type: 'voice', src: blobUrl, localSrc: blobUrl, mimeType: blob.type || 'audio/webm', duration: dur, text: '' });
+            voiceRecorder = null;
+          };
+          voiceRecorder.start();
+          btnMic.className = 'w-10 h-10 rounded-xl bg-rose-500 text-white animate-pulse flex items-center justify-center shrink-0 transition shadow-lg';
+          showToast('Merekam suara... Ketuk mikrofon lagi untuk kirim.', 'info');
+        } catch (err) {
+          btnMic.className = origMicClass;
+          showToast('Izin mikrofon ditolak atau tidak tersedia.', 'error');
+        }
       });
 
       // Attachment popover toggle
@@ -3198,18 +3259,8 @@
         const blobUrl = URL.createObjectURL(file);
         const mime = file.type || 'video/mp4';
         pendingChatVideoFile = file;
-        if (file.size <= MAX_CHUNKED_FILE_BYTES) {
-          showToast('Mengirim video...', 'info');
-          try {
-            const dataUrl = await readFileAsDataUrl(file);
-            sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, cloudDataUrl: dataUrl, mimeType: mime, fileName: file.name, text: '' });
-          } catch {
-            sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
-          }
-        } else {
-          showToast('Mengunggah video ke Cloudinary...', 'info');
-          sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
-        }
+        showToast('Mengunggah video ke Cloudinary...', 'info');
+        sendMessage({ type: 'video', src: blobUrl, localSrc: blobUrl, mimeType: mime, fileName: file.name, text: '' });
         e.target.value = '';
       });
 
@@ -3421,14 +3472,9 @@
             document.getElementById('camera-shutter-dot').className = 'w-11 h-11 rounded-full bg-rose-500 block transition-all';
             const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'video/webm' });
             capturedMediaType = 'video';
-            if (blob.size <= 700000) {
-              const reader = new FileReader();
-              reader.onload = ev => { capturedDataUrl = ev.target.result; };
-              reader.readAsDataURL(blob);
-            } else {
-              capturedDataUrl = URL.createObjectURL(blob);
-            }
+            capturedVideoBlob = blob;
             const url = URL.createObjectURL(blob);
+            capturedDataUrl = url;
             stopCamera();
             vid.classList.add('hidden');
             const vPrev = document.getElementById('camera-recorded-preview');
@@ -3462,6 +3508,22 @@
         if (!file) return;
         const isVid = file.type.startsWith('video/');
         capturedMediaType = isVid ? 'video' : 'image';
+        capturedVideoBlob = isVid ? file : null;
+        if (isVid) {
+          capturedDataUrl = URL.createObjectURL(file);
+          stopCamera();
+          document.getElementById('camera-video').classList.add('hidden');
+          document.getElementById('camera-fallback-msg').classList.add('hidden');
+          document.getElementById('camera-mode-tabs').classList.add('hidden');
+          const vPrev = document.getElementById('camera-recorded-preview');
+          vPrev.src = capturedDataUrl;
+          vPrev.classList.remove('hidden');
+          document.getElementById('camera-live-controls').classList.add('hidden');
+          document.getElementById('camera-preview-controls').classList.remove('hidden');
+          document.getElementById('camera-caption-row').classList.remove('hidden');
+          e.target.value = '';
+          return;
+        }
         const reader = new FileReader();
         reader.onload = ev => {
           capturedDataUrl = ev.target.result;
@@ -3492,7 +3554,18 @@
         const type = capturedMediaType === 'video' ? 'video' : 'image';
         stopCamera();
         document.getElementById('modal-camera').classList.add('hidden');
-        if (cameraTarget === 'chat') {
+        if (type === 'video' && capturedVideoBlob) {
+          if (cameraTarget === 'chat') {
+            pendingChatVideoFile = capturedVideoBlob;
+            showToast('Mengunggah video kamera ke Cloudinary...', 'info');
+            sendMessage({ type: 'video', src: capturedDataUrl, localSrc: capturedDataUrl, mimeType: capturedVideoBlob.type || 'video/webm', fileName: 'kamera_video.webm', text: caption });
+          } else {
+            pendingStatusVideoFile = capturedVideoBlob;
+            setStatusMediaPreview('video', capturedDataUrl, 'kamera_video.webm', capturedVideoBlob.type || 'video/webm');
+            if (caption) document.getElementById('new-status-text').value = caption;
+          }
+          capturedVideoBlob = null;
+        } else if (cameraTarget === 'chat') {
           sendMessage({ type, src: capturedDataUrl, fileName: type === 'video' ? 'kamera_video.webm' : 'kamera.jpg', text: caption });
         } else {
           setStatusMediaPreview(type, capturedDataUrl, type === 'video' ? 'kamera_video.webm' : 'kamera.jpg');
@@ -3890,16 +3963,7 @@
         const mime = file.type || 'video/mp4';
         pendingStatusVideoFile = file;
         setStatusMediaPreview('video', blobUrl, file.name, mime);
-        if (file.size <= MAX_CHUNKED_FILE_BYTES) {
-          try {
-            const dataUrl = await readFileAsDataUrl(file);
-            if (pendingStatusMedia && pendingStatusMedia.fileName === file.name) {
-              pendingStatusMedia.cloudSrc = dataUrl;
-            }
-          } catch {}
-        } else {
-          showToast('Video siap diunggah ke Cloudinary saat dibagikan.', 'info');
-        }
+        showToast('Video siap diunggah ke Cloudinary saat dibagikan.', 'info');
         e.target.value = '';
       });
 
