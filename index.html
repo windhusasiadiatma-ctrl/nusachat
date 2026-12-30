@@ -489,7 +489,7 @@
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold flex items-center gap-1.5">
               <i data-lucide="cloud" class="w-4 h-4 text-accent"></i>
-              <span>Sinkronisasi Cloud (Firebase)</span>
+              <span>Sinkronisasi Cloud (Firebase) • v2.4-CLD</span>
             </span>
             <span id="cloud-status-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">Lokal</span>
           </div>
@@ -2176,7 +2176,7 @@
           }
           contentHtml = playUrl
             ? `<div class="space-y-1.5">
-                 <video src="${playUrl}" controls playsinline preload="metadata" class="rounded-xl max-w-[240px] sm:max-w-[300px] min-h-[140px] max-h-64 bg-black w-full"></video>
+                 <video src="${playUrl}" controls playsinline preload="metadata" onerror="this.dataset.err='1'; this.insertAdjacentHTML('afterend','<p class=\'text-[10px] text-rose-200 mt-1\'>Format video tidak didukung browser ini. Coba Unduh atau kirim MP4.</p>')" class="rounded-xl max-w-[240px] sm:max-w-[300px] min-h-[140px] max-h-64 bg-black w-full"></video>
                  <div class="flex items-center gap-2">
                    <button type="button" data-open-video="${playUrl}" data-open-mime="${escapeHtml(m.mimeType || 'video/mp4')}" data-open-name="${escapeHtml(m.fileName || 'video.mp4')}" class="px-2.5 py-1 rounded-lg ${isMe ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-slate-200 dark:bg-slate-700'} text-[10px] font-semibold flex items-center gap-1 transition">
                      <i data-lucide="maximize-2" class="w-3 h-3"></i> Buka Penuh
@@ -2521,8 +2521,9 @@
               deletedForAll: false,
               ts: firebase.firestore.FieldValue.serverTimestamp()
             });
-            if (msg.type === 'video' && (usedCloudinary || rawDataUrl)) {
-              showToast(usedCloudinary ? 'Video terkirim ke Cloudinary!' : 'Video terkirim ke cloud!', 'success');
+            if ((msg.type === 'video' || msg.type === 'voice') && (usedCloudinary || rawDataUrl)) {
+              const label = msg.type === 'voice' ? 'Pesan suara' : 'Video';
+              showToast(usedCloudinary ? `${label} terkirim ke Cloudinary!` : `${label} terkirim ke cloud!`, 'success');
             }
           } catch (err) {
             if (msg.type === 'video') {
@@ -2644,7 +2645,7 @@
       } else if (st.mediaType === 'video') {
         const vSrc = pickBestVideoUrl(mediaBlobCache['st_' + st.id], st.localSrc, st.mediaSrc);
         if (vSrc) {
-          mediaBox.innerHTML = `<video id="viewer-video-el" src="${vSrc}" controls autoplay muted playsinline preload="auto" class="w-full min-h-[180px] max-h-[50vh] rounded-2xl bg-black shadow-lg"></video>`;
+          mediaBox.innerHTML = `<video id="viewer-video-el" src="${vSrc}" controls autoplay muted playsinline preload="auto" onerror="if(!this.dataset.err){this.dataset.err='1';this.insertAdjacentHTML('afterend','<p class=\'text-[11px] text-rose-200 mt-2 text-center\'>Video gagal diputar. Pastikan file sudah terunggah ke Cloudinary.</p>');}" class="w-full min-h-[180px] max-h-[50vh] rounded-2xl bg-black shadow-lg"></video>`;
           const vv = document.getElementById('viewer-video-el');
           if (vv) vv.play().catch(() => {});
         } else {
@@ -3208,7 +3209,9 @@
           voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
           voiceChunks = [];
           voiceStartMs = Date.now();
-          voiceRecorder = new MediaRecorder(voiceStream);
+          const preferredMimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+          const chosenMime = preferredMimes.find(mt => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(mt));
+          voiceRecorder = chosenMime ? new MediaRecorder(voiceStream, { mimeType: chosenMime }) : new MediaRecorder(voiceStream);
           voiceRecorder.ondataavailable = ev => {
             if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
           };
@@ -3231,7 +3234,7 @@
           showToast('Merekam suara... Ketuk mikrofon lagi untuk kirim.', 'info');
         } catch (err) {
           btnMic.className = origMicClass;
-          showToast('Izin mikrofon ditolak atau tidak tersedia.', 'error');
+          showToast('Mikrofon gagal: ' + (err?.name || 'izin ditolak') + (err?.message ? ' - ' + err.message : ''), 'error');
         }
       });
 
