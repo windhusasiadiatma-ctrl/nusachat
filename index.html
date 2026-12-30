@@ -489,7 +489,7 @@
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold flex items-center gap-1.5">
               <i data-lucide="cloud" class="w-4 h-4 text-accent"></i>
-              <span>Sinkronisasi Cloud (Firebase) • v2.4-CLD</span>
+              <span>Sinkronisasi Cloud (Firebase) • v2.5-CLD</span>
             </span>
             <span id="cloud-status-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">Lokal</span>
           </div>
@@ -840,7 +840,7 @@
     <div class="relative flex flex-col items-center justify-center gap-4 w-full max-w-sm">
       <div class="relative flex items-center justify-center">
         <video id="call-remote-video" autoplay playsinline class="hidden w-64 h-80 sm:w-72 sm:h-96 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
-        <video id="call-local-video" autoplay playsinline muted class="hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black"></video>
+        <video id="call-local-video" autoplay playsinline muted class="hidden w-56 h-72 sm:w-64 sm:h-80 object-cover rounded-3xl border-2 border-emerald-400/60 shadow-2xl bg-black z-20"></video>
       </div>
       <audio id="call-remote-audio" autoplay playsinline class="hidden"></audio>
       <div id="call-avatar-wrap" class="relative flex items-center justify-center">
@@ -921,7 +921,7 @@
     </div>
 
     <div class="relative w-full max-w-md flex-1 my-4 rounded-3xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center">
-      <video id="camera-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+      <video id="camera-video" autoplay playsinline muted class="w-full h-full object-contain bg-black"></video>
       <img id="camera-snapshot-preview" alt="Hasil Kamera" class="hidden w-full h-full object-contain bg-black" />
       <video id="camera-recorded-preview" controls playsinline class="hidden w-full h-full object-contain bg-black"></video>
       <span id="camera-rec-badge" class="hidden absolute top-3 left-3 px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow">
@@ -1548,6 +1548,8 @@
     let pendingChatVideoFile = null;
     let pendingStatusVideoFile = null;
     let pendingChatVoiceFile = null;
+    let pendingChatAudioFile = null;
+    let pendingStatusAudioFile = null;
     let capturedVideoBlob = null;
 
     const CHUNK_SIZE = 500000; // 500 KB per Firestore chunk (safe below 1 MB doc limit)
@@ -2194,9 +2196,17 @@
                 <i data-lucide="music" class="w-4 h-4 shrink-0"></i>
                 <span class="truncate">${escapeHtml(m.fileName || 'Audio')}</span>
               </div>
-              ${m.src
-                ? `<audio src="${m.src}" controls class="w-full h-9 rounded-lg"></audio>`
-                : `<p class="text-[11px] opacity-75">File terlalu besar untuk sinkron otomatis di Firestore tanpa Storage.</p>`}
+              ${(() => {
+                const aUrl = pickBestVideoUrl(mediaBlobCache[m.id], m.localSrc, m.src);
+                if (!aUrl) {
+                  loadMediaBlobUrlFromIDB(m.id).then(url => {
+                    if (url && state.activeChatId === chat.id) { m.localSrc = url; m.src = url; renderMessages(); }
+                  });
+                }
+                return aUrl
+                  ? `<audio src="${aUrl}" controls class="w-full h-9 rounded-lg"></audio>`
+                  : `<p class="text-[11px] opacity-75">Memuat audio...</p>`;
+              })()}
               ${m.text ? `<p class="text-xs leading-relaxed opacity-90">${escapeHtml(m.text)}</p>` : ''}
             </div>`;
         } else if (m.type === 'file') {
@@ -2451,6 +2461,12 @@
         mediaBlobCache[msg.id] = msg.localSrc || URL.createObjectURL(pendingChatVoiceFile);
         msg.localSrc = mediaBlobCache[msg.id];
         pendingChatVoiceFile = null;
+      } else if (msg.type === 'audio' && pendingChatAudioFile) {
+        videoFileForCloud = pendingChatAudioFile;
+        saveMediaBlobToIDB(msg.id, pendingChatAudioFile);
+        mediaBlobCache[msg.id] = msg.localSrc || URL.createObjectURL(pendingChatAudioFile);
+        msg.localSrc = mediaBlobCache[msg.id];
+        pendingChatAudioFile = null;
       }
       chat.messages.push(msg);
       replyingTo = null;
@@ -2476,7 +2492,7 @@
             let inlineSrc = null;
             let chunkCount = 0;
             let usedCloudinary = false;
-            if ((msg.type === 'video' || msg.type === 'voice') && videoFileForCloud) {
+            if ((msg.type === 'video' || msg.type === 'voice' || msg.type === 'audio') && videoFileForCloud) {
               try {
                 const cloudUrl = await uploadToCloudinary(videoFileForCloud, 'video');
                 if (cloudUrl) {
@@ -2661,13 +2677,30 @@
         }
         mediaBox.classList.remove('hidden');
         textEl.className = 'text-base sm:text-lg font-semibold text-center leading-snug drop-shadow';
-      } else if (st.mediaType === 'audio' && st.mediaSrc) {
-        mediaBox.innerHTML = `
-          <div class="w-full p-4 rounded-2xl bg-black/25 backdrop-blur-md space-y-3 text-center">
-            <div class="w-14 h-14 mx-auto rounded-full bg-white/20 flex items-center justify-center"><i data-lucide="music" class="w-7 h-7"></i></div>
-            <p class="text-xs font-semibold truncate">${escapeHtml(st.fileName || 'Audio Status')}</p>
-            <audio src="${st.mediaSrc}" controls autoplay class="w-full h-10"></audio>
-          </div>`;
+      } else if (st.mediaType === 'audio') {
+        const aSrc = pickBestVideoUrl(mediaBlobCache['st_' + st.id], st.localSrc, st.mediaSrc);
+        if (aSrc) {
+          mediaBox.innerHTML = `
+            <div class="w-full p-4 rounded-2xl bg-black/25 backdrop-blur-md space-y-3 text-center">
+              <div class="w-14 h-14 mx-auto rounded-full bg-white/20 flex items-center justify-center"><i data-lucide="music" class="w-7 h-7"></i></div>
+              <p class="text-xs font-semibold truncate">${escapeHtml(st.fileName || 'Audio Status')}</p>
+              <audio src="${aSrc}" controls autoplay class="w-full h-10"></audio>
+            </div>`;
+        } else {
+          mediaBox.innerHTML = `<div class="px-4 py-8 text-xs text-white/80 text-center">Memuat audio status...</div>`;
+          loadMediaBlobUrlFromIDB('st_' + st.id).then(url => {
+            if (url && activeViewerStatusId === st.id) {
+              st.localSrc = url;
+              mediaBox.innerHTML = `
+                <div class="w-full p-4 rounded-2xl bg-black/25 backdrop-blur-md space-y-3 text-center">
+                  <div class="w-14 h-14 mx-auto rounded-full bg-white/20 flex items-center justify-center"><i data-lucide="music" class="w-7 h-7"></i></div>
+                  <p class="text-xs font-semibold truncate">${escapeHtml(st.fileName || 'Audio Status')}</p>
+                  <audio src="${url}" controls autoplay class="w-full h-10"></audio>
+                </div>`;
+              lucide.createIcons();
+            }
+          });
+        }
         mediaBox.classList.remove('hidden');
         textEl.className = 'text-base sm:text-lg font-semibold text-center leading-snug drop-shadow';
       } else {
@@ -3217,6 +3250,8 @@
           };
           voiceRecorder.onstop = () => {
             btnMic.className = origMicClass;
+            btnMic.innerHTML = '<i data-lucide="mic" class="w-5 h-5"></i>';
+            lucide.createIcons();
             if (voiceStream) { voiceStream.getTracks().forEach(t => t.stop()); voiceStream = null; }
             const elapsedSec = Math.max(1, Math.round((Date.now() - voiceStartMs) / 1000));
             const mm = Math.floor(elapsedSec / 60);
@@ -3231,7 +3266,9 @@
           };
           voiceRecorder.start();
           btnMic.className = 'w-10 h-10 rounded-xl bg-rose-500 text-white animate-pulse flex items-center justify-center shrink-0 transition shadow-lg';
-          showToast('Merekam suara... Ketuk mikrofon lagi untuk kirim.', 'info');
+          btnMic.innerHTML = '<i data-lucide="square" class="w-4 h-4 fill-current"></i>';
+          lucide.createIcons();
+          showToast('Merekam suara... Ketuk kotak merah untuk kirim.', 'info');
         } catch (err) {
           btnMic.className = origMicClass;
           showToast('Mikrofon gagal: ' + (err?.name || 'izin ditolak') + (err?.message ? ' - ' + err.message : ''), 'error');
@@ -3267,19 +3304,15 @@
         e.target.value = '';
       });
 
-      // Chat Audio upload (<= 700 KB encoded as DataURL for real-time Firestore sync)
+      // Chat Audio upload (IndexedDB + Cloudinary so it persists after reload & syncs across phones!)
       document.getElementById('audio-file-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
         document.getElementById('attach-popover').classList.add('hidden');
-        if (file.size <= 700000) {
-          const reader = new FileReader();
-          reader.onload = ev => sendMessage({ type: 'audio', src: ev.target.result, fileName: file.name, text: '' });
-          reader.readAsDataURL(file);
-        } else {
-          showToast('Audio >700 KB: hanya diputar lokal (butuh Storage untuk kirim lintas HP).', 'info');
-          sendMessage({ type: 'audio', src: URL.createObjectURL(file), fileName: file.name, text: '' });
-        }
+        const blobUrl = URL.createObjectURL(file);
+        pendingChatAudioFile = file;
+        showToast('Mengunggah audio ke Cloudinary...', 'info');
+        sendMessage({ type: 'audio', src: blobUrl, localSrc: blobUrl, mimeType: file.type || 'audio/mpeg', fileName: file.name, text: '' });
         e.target.value = '';
       });
 
@@ -3378,7 +3411,7 @@
         }
         try {
           cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: cameraFacing },
+            video: { facingMode: cameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
             audio: cameraMode === 'video'
           });
           vid.srcObject = cameraStream;
@@ -3973,14 +4006,10 @@
       document.getElementById('status-audio-input').addEventListener('change', e => {
         const file = e.target.files?.[0];
         if (!file) return;
-        if (file.size <= 700000) {
-          const reader = new FileReader();
-          reader.onload = ev => setStatusMediaPreview('audio', ev.target.result, file.name);
-          reader.readAsDataURL(file);
-        } else {
-          showToast('Audio >700 KB: hanya tampil di perangkat ini.', 'info');
-          setStatusMediaPreview('audio', URL.createObjectURL(file), file.name);
-        }
+        const blobUrl = URL.createObjectURL(file);
+        pendingStatusAudioFile = file;
+        setStatusMediaPreview('audio', blobUrl, file.name, file.type || 'audio/mpeg');
+        showToast('Audio siap diunggah ke Cloudinary saat dibagikan.', 'info');
         e.target.value = '';
       });
 
@@ -4016,6 +4045,10 @@
           statusVideoFileForCloud = pendingStatusVideoFile;
           saveMediaBlobToIDB('st_' + entry.id, pendingStatusVideoFile);
           pendingStatusVideoFile = null;
+        } else if (entry.mediaType === 'audio' && pendingStatusAudioFile) {
+          statusVideoFileForCloud = pendingStatusAudioFile;
+          saveMediaBlobToIDB('st_' + entry.id, pendingStatusAudioFile);
+          pendingStatusAudioFile = null;
         }
         if (cloudReady) {
           const stRef = fbDb.collection('statuses').doc(entry.id);
@@ -4027,7 +4060,7 @@
               let inlineSrc = null;
               let chunkCount = 0;
               let usedCloudinary = false;
-              if (entry.mediaType === 'video' && statusVideoFileForCloud) {
+              if ((entry.mediaType === 'video' || entry.mediaType === 'audio') && statusVideoFileForCloud) {
                 try {
                   const cloudUrl = await uploadToCloudinary(statusVideoFileForCloud, 'video');
                   if (cloudUrl) {
